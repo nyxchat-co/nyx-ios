@@ -142,7 +142,8 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
     let ourRoot = try await devices.rootOf(ourDid)
     for record in try await conversationStore.findAnyConversationCandidates(peerDid) {
       let conversation = ConversationMapper.toDomainModel(record)
-      guard conversation.type != .group, conversation.status == .active else { continue }
+      // Never a chat with an organisation: nothing of a whistle reaches another device of ours
+      guard conversation.type == .direct, conversation.status == .active else { continue }
       let participants = conversation.participants
       if participants.contains(where: { $0.isCurrentUser && $0.userId == ourRoot })
         && participants.contains(where: { !$0.isCurrentUser && $0.userId == peerDid })

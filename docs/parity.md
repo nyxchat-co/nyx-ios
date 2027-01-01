@@ -6838,10 +6838,13 @@ within 10 s by this phone's clock (`StaleListRelay`). A removed device's list st
 below Maximum.
 
 The main device serves `announce` outside the inbound pipeline, one at a time for a chat
-(`RootRequests`). The answer is `{}`, or `{owed}` naming whose list could not leave: nothing is
-packed for a recipient with no session (`releaseDevices(conversationId:)`). An ask more than 10
-minutes old releases nothing and is answered `stale` with this phone's `now`, by which the next one
-is written; at Maximum the answer is `main-only`.
+(`RootRequests`). The answer is `{conv}`, with `owed` naming whose list could not leave: nothing is
+packed for a recipient with no session (`releaseDevices(conversationId:)`). The linked device takes
+an answer with `conv` also when no ask waits for it any more, as after a lock; one without is taken
+only by who waits. An ask more than 10 minutes old releases nothing and is answered `stale` with
+this phone's `now`, by which the next one is written (taken only from the answer to an ask still
+waited for and that young); at Maximum the answer is `main-only`. An ask of a device removed since
+it was queued releases nothing.
 
 Until the contact can know it, a linked device sends it no `init` and offers it no call
 (`Introductions`): it has been heard from, or the main device has answered `announce` for the chat
@@ -6850,7 +6853,9 @@ owed is asked for again after 30 s, doubling to 15 minutes; an answer that comes
 the app was locked since. A message that waits looks unsent on the linked device. Nothing of this
 is stored: each connect finds the waiting pairs in the stored messages, and a contact that does not
 answer is sent an `init` once on the first day and then once in seven. A join of a group call asks
-first, for up to 3 s, and goes on. At Maximum and on the main device nothing waits.
+first, for up to 3 s, and goes on. A call hung up while it asks sends neither its offer nor an
+`end`. Only a direct chat or a group is ever asked for, never a chat with an organisation. At
+Maximum and on the main device nothing waits.
 
 A callee that was offline can still get a linked device's offer ahead of the list queued for it, and
 drops it as an offer of an unknown DID: `CallInbox` does not hold such an offer until the queue of

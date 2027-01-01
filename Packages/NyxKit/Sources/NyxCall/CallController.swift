@@ -106,7 +106,8 @@ public actor CallController {
     if case .ipWarning(_, _, true) = question { true } else { false }
   }
   private var heldTimeout: Task<Void, Never>?
-  /// The relay of a signal that waits for a connection, given up as its call ends.
+  /// The relay of a signal that waits for a connection, or of an offer, which can wait for the
+  /// contact to learn of this device: given up as its call ends.
   private var waitingRelay: Task<CallRelayResult, Never>?
   /// The request for the TURN grant in flight, which can wait on a mailbox link's bring-up.
   private var grantRequest: Task<Void, Never>?
@@ -1186,14 +1187,21 @@ public actor CallController {
     }
   }
 
-  /// Relays `signal` for the lane. One that waits for a connection waits no longer than its call,
-  /// so the `end` behind it goes out at once.
+  /// Relays `signal` for the lane. One that waits for a connection, and an offer, waits no longer
+  /// than its call, so the `end` behind it goes out at once.
   private func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
-    guard signal.waitsForConnection else { return await signaling.relay(signal, to: peer) }
-    guard machine.state.isNonTerminal, machine.state.callID == signal.callId else {
-      return .failed(.unavailable, mayBeQueued: false)
+    let isOffer = signal.kind == .offer
+    guard isOffer || signal.waitsForConnection else {
+      return await signaling.relay(signal, to: peer)
     }
-    let relay = Task { [signaling] in await signaling.relay(signal, to: peer) }
+    let isOn = machine.state.isNonTerminal && machine.state.callID == signal.callId
+    // An offer of a call that is over is handed on all the same, given up: the signalling notes
+    // that it never went, and holds its `end` back
+    guard isOn || isOffer else { return .failed(.unavailable, mayBeQueued: false) }
+    let relay = Task { [signaling] in
+      if !isOn { withUnsafeCurrentTask { $0?.cancel() } }
+      return await signaling.relay(signal, to: peer)
+    }
     waitingRelay = relay
     defer { waitingRelay = nil }
     return await relay.value

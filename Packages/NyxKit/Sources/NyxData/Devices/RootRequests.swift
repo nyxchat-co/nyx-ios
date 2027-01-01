@@ -89,6 +89,7 @@ public actor RootRequests: AppLockCleanup {
   private let ops: any RootOps
   private let anonymity: any MaximumAnonymityRepository
   private let arrival: any HistoryArrival
+  private let announced: @Sendable (_ conversationId: String, _ result: JSONObject) async -> Void
   private let now: @Sendable () -> ContinuousClock.Instant
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
@@ -132,11 +133,13 @@ public actor RootRequests: AppLockCleanup {
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
     anonymity: any MaximumAnonymityRepository, arrival: any HistoryArrival,
+    announced: @escaping @Sendable (String, JSONObject) async -> Void,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     clock: any NyxClock = SystemClock()
   ) {
     self.anonymity = anonymity
     self.arrival = arrival
+    self.announced = announced
     self.clock = clock
     self.now = now
     self.store = store
@@ -265,6 +268,8 @@ public actor RootRequests: AppLockCleanup {
       return runs
     }
     for run in runs { run.cancel() }
+    // The asks name chats: they leave memory now, not at the next use
+    Task { await self.dropLocked() }
   }
 
   /// Asks the main device for its history; false when there is none to ask. The answer is for
@@ -381,14 +386,16 @@ public actor RootRequests: AppLockCleanup {
     return .failed(answer.result.optString("error", fallback: errorFailed))
   }
 
-  /// The main device answered.
-  public func onAnswer(_ answer: Answer) {
+  /// The main device answered. A `done` that names its chat in `conv` counts for that chat also
+  /// where nobody waits for it any more, as after a lock.
+  public func onAnswer(_ answer: Answer) async {
     dropLocked()
-    tellTime(answer)
     if let continuation = waiting.removeValue(forKey: answer.id) {
       continuation.resume(returning: answer)
     } else if let sent = unanswered.values.first(where: { $0.id.utf8.elementsEqual(answer.id.utf8) }
     ) {
+      // Only an ask that is young says something of the clocks now
+      if now() - sent.made <= .milliseconds(Self.askMaxAgeMs) { tellTime(answer) }
       sent.answer.complete(answer)
     } else if isHistory(answer) {
       takeHistory(answer)
@@ -397,6 +404,9 @@ public actor RootRequests: AppLockCleanup {
       let cutoff = now() - Self.timeout
       early = early.filter { $0.value.at > cutoff }
       if early.count < 16 { early[answer.id] = (answer, now()) }
+      if answer.ok, let conversationId = answer.result.optNonEmptyString("conv") {
+        await announced(conversationId, answer.result)
+      }
     }
   }
 
@@ -467,6 +477,9 @@ public actor RootRequests: AppLockCleanup {
 
   private func serveAnnounce(_ ask: Ask, to device: OwnDeviceRecord, since locks: Int) async {
     guard !Task.isCancelled, beside.withLock({ $0.locks }) == locks else { return }
+    // Removed since the ask was queued: nothing leaves for it
+    let listed = (try? await store.ownDevices()) ?? []
+    guard listed.contains(where: { $0.id.utf8.elementsEqual(device.id.utf8) }) else { return }
     let answer = await run(ask)
     guard !Task.isCancelled, beside.withLock({ $0.locks }) == locks else { return }
     await outbox.queueFor(deviceId: device.id, items: [LinkItems.answer(answer)])
@@ -572,10 +585,13 @@ public actor RootRequests: AppLockCleanup {
       }
       do {
         let owed = try await ops.announce(conversationId: conversationId)
+        let conv = JSONValue.string(conversationId)
         let result: JSONObject =
           owed.isEmpty
-          ? JSONObject()
-          : JSONObject([Self.fieldOwed: .array(JSONArray(owed.map { .string($0) }))])
+          ? JSONObject(["conv": conv])
+          : JSONObject([
+            "conv": conv, Self.fieldOwed: .array(JSONArray(owed.map { .string($0) })),
+          ])
         return done(ask.id, result)
       } catch {
         log.warning("A chat was not announced (\(errorTypeName(error)))")

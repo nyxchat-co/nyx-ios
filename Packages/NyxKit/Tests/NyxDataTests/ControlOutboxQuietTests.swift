@@ -159,6 +159,23 @@ struct ControlOutboxQuietTests {
     #expect(try await owed == ["DEVICES|\(Self.ana)"])
   }
 
+  @Test("an announce leaves the at-once mark of a list that already had it")
+  func releaseKeepsAnEarlierMark() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    wire.leaveUnpaid([Self.ana])
+    // As a removal marks its list, which could not leave just then
+    #expect(await repository.releaseDevices(conversationId: "d1", recipient: Self.ana) == false)
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+
+    wire.leaveUnpaid([])
+    wire.reset()
+    _ = try await repository.flush()
+
+    #expect(try types == [DIDCommType.devices.rawValue])
+  }
+
   @Test("an announce that finds a pass running waits for it to send the lists")
   func announceWaitsForTheRunningPass() async throws {
     follows.withLock { $0 = false }

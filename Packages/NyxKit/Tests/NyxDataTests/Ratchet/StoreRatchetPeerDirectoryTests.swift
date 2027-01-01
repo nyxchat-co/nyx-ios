@@ -61,6 +61,26 @@ struct StoreRatchetPeerDirectoryTests {
     await #expect(throws: (any Error).self) { try await directory(history).haveUntil() }
   }
 
+  @Test(
+    "the chat of a pair is a direct one, never one with an organisation or our own notes",
+    arguments: [
+      (ConversationType.direct, true), (.whistle, false), (.noteToSelf, false),
+    ])
+  func chatOfAPair(type: ConversationType, isFound: Bool) async throws {
+    try await storage.insert(
+      conversationRecord(
+        id: "c-1", type: type,
+        participants: [
+          participant("did:peer:2.Me", "Me", isCurrentUser: true),
+          participant("did:peer:2.Bob", "Bob", isCurrentUser: false),
+        ]))
+
+    let found = try await directory(FixedRestoredHistory(nil))
+      .conversationOf(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Bob")
+
+    #expect(found == (isFound ? "c-1" : nil))
+  }
+
   @Test("our root and a device of ours are a known pair, our root and a stranger are not")
   func ownDeviceMailboxPairIsKnown() async throws {
     _ = try await storage.deviceStore.apply(

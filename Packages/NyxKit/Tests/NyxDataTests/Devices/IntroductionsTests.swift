@@ -315,6 +315,19 @@ struct IntroductionsTests {
     #expect(rig.main.asks.count == 2)
   }
 
+  @Test("a done that comes with no ask waiting counts, but for the contacts it names")
+  func announcedAfterALock() async throws {
+    let rig = try await rig()
+
+    await rig.introductions.announced(
+      Self.chat, result: JSONObject(["owed": .array(JSONArray([.string(Self.bobDid)]))]))
+    #expect(try await !rig.isKnown())
+
+    await rig.introductions.announced(Self.chat, result: JSONObject())
+    #expect(try await rig.isKnown())
+    #expect(rig.main.asks.isEmpty)
+  }
+
   @Test(
     "no init leaves for a contact before the main device announced the chat, and one does after")
   func initWaitsForTheAnnouncement() async throws {

@@ -125,6 +125,13 @@ public final class Introductions: AppLockCleanup {
     }
   }
 
+  /// The main device's `done` for a chat that no ask waits for any more, as one made before a lock
+  /// or by a process that is gone: it counts all the same.
+  public func announced(_ conversationId: String, result: JSONObject) async {
+    let asked = state.withLock { $0.generation }
+    await late(conversationId, .done(result), asked: asked)
+  }
+
   /// Runs `then` now where `peerDid` can know our `ourDid`, else once the main device has announced
   /// their chat.
   public func whenKnown(

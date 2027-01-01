@@ -649,7 +649,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   /// chat moves with it: a linked device asked for the list of this chat.
   ///
   /// A row whose pair waits for a session is not sent: packing it would ask for one, which wakes a
-  /// contact each time this is called.
+  /// contact each time this is called. Nothing is marked to leave at once, so what is left stays
+  /// quiet, and a removal's mark stays as it is.
   ///
   /// - Returns: the recipients whose list is still queued.
   public func releaseDevices(conversationId: String) async throws -> [String] {
@@ -662,19 +663,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       open.append(keyOf(row))
     }
-    if !open.isEmpty {
-      oweAtOnce(open)
-      try await runOnly(Set(open))
-    }
+    if !open.isEmpty { try await runOnly(Set(open)) }
     let owed = try await devicesRows(conversationId)
-    // Not left marked: a later pass would send it alone, with nobody waiting for it any more
-    let marked = owed.map(keyOf)
-    state.withLock { $0.immediate.subtract(marked) }
     var seen: Set<CodeUnitKey> = []
     return owed.map(\.recipientDid).filter { seen.insert(CodeUnitKey($0)).inserted }
   }
 
-  /// A pass over the rows `keys` name and no other, run when no pass runs; what was asked for
+  /// A pass that sends the rows `keys` name at once and no other row, run when no pass runs; what was asked for
   /// meanwhile runs after it.
   private func runOnly(_ keys: Set<CodeUnitKey>) async throws {
     while !state.withLock({ state in
@@ -1249,9 +1244,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           }
         let isDue = way != .stays
         if Self.quietKinds.contains(row.kind) {
+          // A pass held to some rows was asked for them
           let atOnce =
             isDue
-            && (state.withLock { $0.immediate.contains(keyOf(row)) } || endsFreshStart(row, now))
+            && (claim.only != nil || state.withLock { $0.immediate.contains(keyOf(row)) }
+              || endsFreshStart(row, now))
           if released[row.recipientDid] == nil, !atOnce {
             // Held until a frame follows; one that has become moot is not held for ever
             if isDue, try await frameFor(row) == nil {

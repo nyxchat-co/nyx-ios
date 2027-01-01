@@ -369,7 +369,7 @@ extension MessageRepositoryImpl {
         KotlinText.equals($0.status, MessageRecipientStatus.awaitingSession.rawValue)
       }
       .map(\.recipientDid)
-    if !KotlinText.equals(conversation.type, ConversationType.group.rawValue),
+    if KotlinText.equals(conversation.type, ConversationType.direct.rawValue),
       let other = ConversationMapper.toDomainModel(conversation).participants
         .first(where: { !$0.isCurrentUser })?.userId,
       try await navia.awaitsRatchetSession(from: ourRoot, to: other)

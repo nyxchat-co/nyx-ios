@@ -4,6 +4,7 @@ import NyxDomain
 import NyxFoundation
 import NyxNetwork
 import NyxProtocol
+import os
 
 /// `CallSignaling` over the mediator's control plane (`docs/protocols/calls.md`, "Mediator control
 /// plane").
@@ -23,7 +24,13 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private static let newConnectionWait: Duration = .seconds(10)
   private static let resendPause: Duration = .milliseconds(250)
 
+  /// How many calls whose offer never went are remembered.
+  private static let withheldKept = 16
+
   private let routes = CallRoutes()
+  /// The calls whose offer was given up before anything of it was written, newest last: the contact
+  /// never heard of them, and no `end` goes for one.
+  private let withheld = OSAllocatedUnfairLock(initialState: [String]())
   private let devices: (any CallDevices)?
   private let client: MediatorControlClient
   /// Whether nothing is to be written from a DID of ours yet (`FirstWriteWait`): no signal of a
@@ -90,14 +97,31 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   public func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
     // A linked device offers a call only to a contact that can know it: to any other nothing is
     // relayed, so nothing rings for a call that would be dropped
-    if signal.kind == .offer, !(await introduced(peer)) {
+    if signal.kind == .offer, !(await mayOffer(peer)) {
+      withheld.withLock { calls in
+        calls.append(signal.callId)
+        calls.removeFirst(max(calls.count - Self.withheldKept, 0))
+      }
       return .failed(.unavailable, mayBeQueued: false)
+    }
+    if signal.kind == .end,
+      withheld.withLock({ $0.contains { $0.utf8.elementsEqual(signal.callId.utf8) } })
+    {
+      return .acked
     }
     guard signal.waitsForConnection else { return await relayToDevices(signal, peer: peer) }
     let result = try? await withTimeoutOrNil(
       .milliseconds(CallConstants.giveUpReconnectingMs), clock: clock
     ) { await self.relayToDevices(signal, peer: peer) }
     return result ?? .failed(.unavailable, mayBeQueued: true)
+  }
+
+  /// Whether an offer may leave for `peer`: its contact can know this device, and the call was not
+  /// hung up while that was waited for.
+  private func mayOffer(_ peer: CallPeer) async -> Bool {
+    if Task.isCancelled { return false }
+    let known = await introduced(peer)
+    return known && !Task.isCancelled
   }
 
   private func relayToDevices(_ signal: CallSignal, peer: CallPeer) async -> CallRelayResult {

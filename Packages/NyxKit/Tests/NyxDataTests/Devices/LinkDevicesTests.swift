@@ -505,7 +505,7 @@ struct LinkDevicesTests {
     let requests = RootRequests(
       store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
       anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
-      now: { clock.withLock { $0 } })
+      announced: { _, _ in }, now: { clock.withLock { $0 } })
 
     await requests.onAnswer(Answer(id: "a1", ok: true, result: JSONObject()))
     clock.withLock { $0 += .seconds(61) }
@@ -636,7 +636,7 @@ struct LinkDevicesTests {
     let requests = RootRequests(
       store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
       anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
-      clock: ManualClock(wallMillis: args.optLong("at")))
+      announced: { _, _ in }, clock: ManualClock(wallMillis: args.optLong("at")))
 
     _ = await requests.askOnce(
       Ask.announce, args: JSONObject(["conv": .string(args.optString("conv"))]),
@@ -763,6 +763,12 @@ struct LinkDevicesTests {
     await announce("c1")
     #expect(wire.sent.count == 3)
     await requests.onLocked()
+    // The chats the asks name leave memory with no next use
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await !requests.unansweredIds.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await requests.unansweredIds.isEmpty)
     await announce("c2")
     await requests.onAnswer(Answer(id: try askIds()[1], ok: true, result: JSONObject()))
     #expect(wire.sent.count == 4)
@@ -783,7 +789,7 @@ struct LinkDevicesTests {
     }
     let ahead: Int64 = 3 * 60 * 60_000
 
-    for (chat, lay) in [("c1", Duration.seconds(601)), ("c2", Duration.seconds(600))] {
+    func staleAfter(_ chat: String, _ lay: Duration) async throws {
       await announce(chat)
       monotonic.withLock { $0 += lay }
       await requests.onAnswer(
@@ -792,13 +798,76 @@ struct LinkDevicesTests {
           result: JSONObject([
             "error": .string("stale"), "now": .integer(wall.currentTimeMillis + ahead),
           ])))
-      #expect(await waitUntil { told.withLock { $0.count } == (chat == "c1" ? 1 : 2) })
     }
-    await announce("c3")
+    func lastAt() throws -> Int64 {
+      try #require(try sentItem().optJSONObject("args")).optLong("at")
+    }
+
+    // One that lay long says nothing of the clocks now, and neither does one nobody waits for
+    try await staleAfter("c1", .seconds(601))
+    #expect(await waitUntil { told.withLock { $0.count } == 1 })
+    await requests.onAnswer(
+      Answer(
+        id: "nobody", ok: false,
+        result: JSONObject([
+          "error": .string("stale"), "now": .integer(wall.currentTimeMillis + ahead),
+        ])))
+    await announce("c2")
+    #expect(try lastAt() == wall.currentTimeMillis)
+
+    try await staleAfter("c3", .seconds(600))
+    #expect(await waitUntil { told.withLock { $0.count } == 2 })
+    await announce("c4")
 
     #expect(told.withLock { $0 } == [.lapsed, .failed("stale")])
-    let at = try #require(try sentItem().optJSONObject("args")).optLong("at")
-    #expect(at == wall.currentTimeMillis + ahead)
+    #expect(try lastAt() == wall.currentTimeMillis + ahead)
+  }
+
+  @Test("a done that names its chat counts with no ask waiting for it, as after a lock")
+  func answerAfterTheAsk() async throws {
+    try await putMainDevice()
+    let announced = OSAllocatedUnfairLock(initialState: [String]())
+    let requests = requests(announced: { chat, _ in announced.withLock { $0.append(chat) } })
+    let done = try #require(try Self.announceFixture().optJSONObject("done"))
+    let conv = try #require(done.optJSONObject("result")).optString("conv")
+
+    // Waited for: it goes to the one who asked
+    let asked = Task {
+      await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(conv)]), timeout: .seconds(10))
+    }
+    #expect(await waitUntil { wire.sent.count == 1 })
+    await requests.onAnswer(
+      Answer(
+        id: try askIds()[0], ok: true, result: JSONObject(["conv": .string(conv)])))
+    #expect(await asked.value == .done(JSONObject(["conv": .string(conv)])))
+    #expect(announced.withLock { $0 }.isEmpty)
+
+    // Nobody's: counted only when it names a chat and is done
+    await requests.onAnswer(Answer(id: "old-1", ok: true, result: JSONObject()))
+    await requests.onAnswer(
+      Answer(id: "old-2", ok: false, result: JSONObject(["conv": .string(conv)])))
+    #expect(announced.withLock { $0 }.isEmpty)
+    await requests.onAnswer(
+      Answer(id: "old-3", ok: true, result: JSONObject(["conv": .string(conv)])))
+    #expect(announced.withLock { $0 } == [conv])
+  }
+
+  @Test("an announce queued before its device was removed sends nothing")
+  func removedBeforeServed() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+    ops.hold()
+    await requests.take(from: device, Self.announce("a1"))
+    await requests.take(from: device, Self.announce("a2"))
+    #expect(await waitUntil { ops.ran == ["announce c1"] })
+
+    try await store.deleteOwnDevice(id: device.id)
+    ops.release()
+    await requests.announcementsEnd()
+
+    #expect(ops.ran == ["announce c1"])
   }
 
   @Test("the main device reads what an accept-group ask names, and a 1.0 ask with a row alone")
@@ -1146,11 +1215,13 @@ struct LinkDevicesTests {
     anonymity: Bool = false, ops: FakeRootOps = FakeRootOps(),
     arrival: MemoryHistoryArrival = MemoryHistoryArrival(),
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-    clock: any NyxClock = SystemClock()
+    clock: any NyxClock = SystemClock(),
+    announced: @escaping @Sendable (String, JSONObject) async -> Void = { _, _ in }
   ) -> RootRequests {
     RootRequests(
       store: store, directory: directory, outbox: outbox, ops: ops,
-      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, now: now, clock: clock)
+      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, announced: announced,
+      now: now, clock: clock)
   }
 }
 

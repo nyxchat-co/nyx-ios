@@ -233,7 +233,10 @@ extension SessionContainer {
             try await controlOutboxRepository.releaseDevices(conversationId: conversationId)
           }),
         anonymity: app.maximumAnonymity,
-        arrival: app.historyArrival)
+        arrival: app.historyArrival,
+        announced: { [unowned self] conversationId, result in
+          await introductions.announced(conversationId, result: result)
+        })
     }
   }
 
