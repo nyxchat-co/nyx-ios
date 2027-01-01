@@ -13,7 +13,7 @@ struct LogInStringsTests {
 
     let text = localizer.format(L10nKey.loginTouchFingerprintInstruction.rawValue, in: .english)
 
-    #expect(text == "Tap the icon at the bottom\nto unlock with Face ID or Touch ID.")
+    #expect(text == "Tap the icon at the bottom to unlock with Face ID or Touch ID.")
   }
 
   @Test("should spell no English text of the screen with the misspelling Android once had")
