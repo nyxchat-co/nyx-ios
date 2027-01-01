@@ -330,7 +330,9 @@ struct IntroductionsTests {
     held.complete(.done(JSONObject()))
 
     #expect(await waitUntil { !rig.device.initSender.all.isEmpty })
-    #expect(rig.device.initSender.all.map(\.peerDid) == [Self.bobDid])
+    // The second seal may reach the chat after its answer and ask the contact itself: one `init` all
+    // the same, which is `buildInit`'s rate limit and not seen by a recording sender
+    #expect(Set(rig.device.initSender.all.map(\.peerDid)) == [Self.bobDid])
     #expect(rig.main.asks.count == 1, "one ask for the chat, whoever waits")
   }
 

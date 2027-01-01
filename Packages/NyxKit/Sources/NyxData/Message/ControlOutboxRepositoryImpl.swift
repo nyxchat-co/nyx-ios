@@ -664,8 +664,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
     if !open.isEmpty {
       oweAtOnce(open)
-      _ = try await flush()
-      await idle()
+      try await runOnly(Set(open))
     }
     let owed = try await devicesRows(conversationId)
     // Not left marked: a later pass would send it alone, with nobody waiting for it any more
@@ -673,6 +672,30 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     state.withLock { $0.immediate.subtract(marked) }
     var seen: Set<CodeUnitKey> = []
     return owed.map(\.recipientDid).filter { seen.insert(CodeUnitKey($0)).inserted }
+  }
+
+  /// A pass over the rows `keys` name and no other, run when no pass runs; what was asked for
+  /// meanwhile runs after it.
+  private func runOnly(_ keys: Set<CodeUnitKey>) async throws {
+    while !state.withLock({ state in
+      if state.running { return false }
+      state.running = true
+      return true
+    }) {
+      await idle()
+    }
+    let claim = Claim(
+      full: true, mailboxes: [:], sessions: [], released: [:], acted: [:], only: keys)
+    do {
+      _ = try await MailboxReach.$current.withValue(nil) { try await runPass(claim) }
+    } catch {
+      state.withLock { $0.running = false }
+      // A request left meanwhile has no runner now: a task of its own takes it
+      Task { [self] in _ = try? await runPasses() }
+      throw error
+    }
+    state.withLock { $0.running = false }
+    _ = try await runPasses()
   }
 
   private func devicesRows(_ conversationId: String) async throws -> [MessageControlOutboxRecord] {
@@ -1109,6 +1132,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     let sessions: Set<RatchetPair>
     let released: [String: Int]
     let acted: [String: Int]
+    /// The rows the pass is held to, nil for all of them.
+    var only: Set<CodeUnitKey>?
   }
 
   /// Whether a row leaves in this pass, and whether its send may bring a link up.
@@ -1144,14 +1169,16 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
       }
     }
-    let queued = try await outboxStore.getAll()
+    let queued = try await outboxStore.getAll().filter {
+      claim.only?.contains(keyOf($0)) ?? true
+    }
     // An edit before a reaction before a lifetime: what a person wrote matters more than what they
     // added to it
     let rows = Self.sendOrder.flatMap { kind in
       queued.filter { KotlinText.equals($0.kind, kind.rawValue) }
     }
     let deleteRows = queued.filter { KotlinText.equals($0.kind, ControlOutboxKind.delete.rawValue) }
-    let chatDeleteRows = try await chatDeletes.getAll()
+    let chatDeleteRows = claim.only == nil ? try await chatDeletes.getAll() : []
     var tally = Tally(owed: rows.count + deleteRows.count + chatDeleteRows.count)
     var due = Set(queued.map(\.conversationId))
     // Our DID in each chat whose mailbox is isolated
