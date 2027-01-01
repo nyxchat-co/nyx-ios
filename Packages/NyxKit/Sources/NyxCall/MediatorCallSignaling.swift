@@ -109,6 +109,10 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     {
       return .acked
     }
+    // Asked again here: the level may have been raised since the call had its peer
+    if let devices, !(await devices.mayCall(from: peer.wireDid)) {
+      return .failed(.unavailable, mayBeQueued: false)
+    }
     guard signal.waitsForConnection else { return await relayToDevices(signal, peer: peer) }
     let result = try? await withTimeoutOrNil(
       .milliseconds(CallConstants.giveUpReconnectingMs), clock: clock
@@ -356,6 +360,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   ) async -> JSONObject? {
     var from: String? = ring.ourRoot
     if let devices { from = await devices.ourDid(ring.ourRoot) }
+    if let devices, let from, !(await devices.mayCall(from: from)) { return nil }
     guard let from, (try? await isMailbox(from)) == false,
       let message = GroupCallRing.message(
         wake, groupId: ring.groupId, callId: ring.callId, from: from, to: ring.member),
@@ -368,6 +373,9 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   }
 
   public func requestIceServers(from ourDid: String?) async -> CallGrantResult {
+    if let devices, let ourDid, !(await devices.mayCall(from: ourDid)) {
+      return .refused(.unavailable)
+    }
     let id = newID()
     let result: ControlResult
     do {

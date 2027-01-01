@@ -162,14 +162,17 @@ public struct DeviceListIntake: Sendable {
     async throws
   {
     try await store.moveRoot(from: oldRoot, to: newRoot)
-    if let list, DeviceListBlob.rootDid(of: list) == newRoot,
-      try await apply(list, ourDid: ourDid) != .refused
-    {
-      return
+    var followed = false
+    if let list, DeviceListBlob.rootDid(of: list) == newRoot {
+      followed = try await apply(list, ourDid: ourDid) != .refused
     }
-    for device in try await store.linkedDevices(of: newRoot) {
-      try await store.retire(device.deviceDid, now: clock.currentTimeMillis)
-      try await ratchet.deletePairsWith(peerDid: device.deviceDid)
+    if !followed {
+      for device in try await store.linkedDevices(of: newRoot) {
+        try await store.retire(device.deviceDid, now: clock.currentTimeMillis)
+        try await ratchet.deletePairsWith(peerDid: device.deviceDid)
+      }
     }
+    // The new root is one the linked devices hold no ring token for, whether a list came or not
+    await onApplied()
   }
 }

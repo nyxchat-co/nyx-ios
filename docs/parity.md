@@ -6947,6 +6947,30 @@ The sync items and their rules are nyx-android's (`docs/protocols/groups.md`).
   an act; nyx-android appends each.
 - Nothing of a whistle is queued for a device.
 
+## Calls of a linked device
+
+The rules are nyx-android's (`docs/protocols/calls.md`).
+
+- Ring tokens given again: the first item from a linked device that only an app which keeps ring
+  tokens writes (`ids` on a `read`, `sent_at` on a `sent`, on the link pair or a chat's mailbox)
+  makes the main device queue it the account's name and level under the revision held, then the
+  token of every chat (`RingTokenSync.giveAgain`), once, noted in `sync_revs` as
+  `rings-again:<device id>`. A move of a chat, ours or the contact's, gives the token of the new
+  pair (`forgetGiven`, `OwnDeviceLists.settle`, `DeviceListIntake.applyRebound`). None of it leaves
+  as a frame of its own.
+- At Maximum a linked device takes part in a call only from a mailbox of its own (`LinkedCallRule`):
+  asked where a call is placed, answered, rung for or granted TURN (`SessionCallDevices`,
+  `MediatorCallSignaling`), for a group seat (`DeviceGroupCallSeats`), by the call buttons
+  (`ChatSetupDirectory.observeNoCall`) and by the advertise (`ReceiveDidAttributesReader`). A call
+  or a group ring to such a DID neither rings nor is noted as missed (`AppContainer.isCallHeld`),
+  and what the main device tells of its level advertises the DIDs again
+  (`SyncEffects.mainLevelMoved`).
+- A level raised during a 1:1 call refuses every signal after it, so no end reaches the other side,
+  and media already connected runs until it drops. A group call already joined goes on.
+
+iOS differences: a refused DID is advertised with no peer to ring, where nyx-android advertises it
+as before.
+
 ## Group admin handover
 
 The rules are nyx-android's (`docs/protocols/groups.md`, "Handing the group over").

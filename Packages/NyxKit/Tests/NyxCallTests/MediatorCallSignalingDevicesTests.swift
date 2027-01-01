@@ -33,9 +33,11 @@ private final class RelayLog: WhistleControl {
 
 private struct FixedDevices: CallDevices {
   let peers: [String]
+  var allowed = true
 
   func peerDids(_ root: String) async -> [String] { peers }
   func ourDid(_ root: String) async -> String? { root }
+  func mayCall(from wireDid: String) async -> Bool { allowed }
 }
 
 /// A call to a contact with several devices rings each of them, and the first answer takes it.
@@ -54,7 +56,7 @@ struct MediatorCallSignalingDevicesTests {
     conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana",
     deviceDid: Self.us)
 
-  private func signaling(introduced: Bool = true) -> MediatorCallSignaling {
+  private func signaling(introduced: Bool = true, allowed: Bool = true) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     correlator.onAuthenticated(
       connectionID: 1,
@@ -70,7 +72,7 @@ struct MediatorCallSignalingDevicesTests {
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
       firstWriteHeld: { _ in false }, introduced: { _ in introduced },
       isMailbox: { _ in true }, mailboxControl: log,
-      devices: FixedDevices(peers: [Self.root, Self.phone, Self.laptop]))
+      devices: FixedDevices(peers: [Self.root, Self.phone, Self.laptop], allowed: allowed))
   }
 
   private static func signal(_ payload: CallSignal.Payload, seq: Int64 = 1) -> CallSignal {
@@ -96,6 +98,23 @@ struct MediatorCallSignalingDevicesTests {
     let result = await signaling(introduced: false).relay(Self.offer, to: peer)
 
     #expect(result == .failed(.unavailable, mayBeQueued: false))
+    #expect(log.relays.isEmpty)
+    #expect(packer.calls.isEmpty)
+  }
+
+  @Test("from a DID no call is taken from, nothing is relayed and no TURN server is asked for")
+  func refusedDeviceSendsNothing() async {
+    let calls = signaling(allowed: false)
+    let decline = Self.signal(.end(.declined), seq: 2)
+    let busy = Self.signal(.end(.busy), seq: 2)
+
+    for signal in [Self.offer, Self.answer, decline, busy] {
+      #expect(
+        await calls.relay(signal, to: peer) == .failed(.unavailable, mayBeQueued: false))
+    }
+    let grant = await calls.requestIceServers(from: Self.us)
+
+    #expect(grant == .refused(.unavailable))
     #expect(log.relays.isEmpty)
     #expect(packer.calls.isEmpty)
   }

@@ -563,6 +563,7 @@ struct MailboxSyncTests {
       effects: SyncEffects(
         readvertise: { _ in }, inbound: { _ in },
         applySettings: { name, _ in log.add("settings \(name ?? "-")") }, tellLevel: {},
+        mainLevelMoved: {},
         members: { _ in log.add("members") }, readElsewhere: { log.add("read") },
         quietNotice: { _ in }),
       relay: relay, routes: routes, clock: clock)

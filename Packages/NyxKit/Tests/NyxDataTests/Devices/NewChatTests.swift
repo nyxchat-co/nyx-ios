@@ -370,6 +370,24 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("c1")))
   }
 
+  @Test(
+    "a chat whose DID of ours takes no call has none, beside the chats not set up",
+    arguments: [(true, ["new"]), (false, ["c1", "new"])] as [(Bool, Set<String>)])
+  func noCall(mayCall: Bool, without: Set<String>) async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await fileDevice(of: "c1")
+    try await nameDevice(of: "c1")
+    try await chat("new")
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true },
+      mayCall: { _ in mayCall })
+
+    var values = setups.observeNoCall().makeAsyncIterator()
+
+    #expect(await values.next() == without)
+  }
+
   @Test("a chat the list names is being set up until its mailbox may be written from")
   func heldMailbox() async throws {
     try await linkTo(main: true)

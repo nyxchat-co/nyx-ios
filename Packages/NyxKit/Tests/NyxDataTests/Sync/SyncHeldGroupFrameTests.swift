@@ -162,6 +162,7 @@ struct SyncHeldGroupFrameTests {
         deletion: FakeMessageDeletionRepository(),
         effects: SyncEffects(
           readvertise: { _ in }, inbound: receive, applySettings: { _, _ in }, tellLevel: {},
+          mainLevelMoved: {},
           members: { _ in }, readElsewhere: {}, quietNotice: { notices.add("\($0)") }),
         relay: relay, clock: clock)
 

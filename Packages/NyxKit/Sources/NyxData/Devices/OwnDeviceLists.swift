@@ -43,6 +43,7 @@ public struct OwnDeviceLists: RebindLists {
   private let spares: SpareSource
   private let usedLocally: UsedLocally
   private let forgetDevice: @Sendable (String) async throws -> Void
+  private let rings: RingTokenSync?
   private let isMailbox: IsMailbox
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
@@ -54,8 +55,9 @@ public struct OwnDeviceLists: RebindLists {
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
     isMailbox: @escaping IsMailbox,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
-    clock: any NyxClock = SystemClock()
+    rings: RingTokenSync? = nil, clock: any NyxClock = SystemClock()
   ) {
+    self.rings = rings
     self.release = release
     self.store = store
     self.roots = roots
@@ -212,6 +214,7 @@ public struct OwnDeviceLists: RebindLists {
   public func moved(old: String, new: String) async throws {
     if try await !store.ownDevices().isEmpty {
       try await store.noteMovedRoot(from: old, to: new)
+      await rings?.forgetGiven(movedRoot: new)
     }
     let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     // With no list under `new`, a device reported while the answer was awaited still follows
@@ -239,6 +242,8 @@ public struct OwnDeviceLists: RebindLists {
   /// removed since is still named. Either is signed anew, and the contacts are owed it, as they are
   /// one `listFor` signed again.
   public func settle(new: String) async throws {
+    // What `moved` forgot is queued again here, outside the transaction of the move
+    await rings?.give(flush: false)
     try await signAndOwe(new)
     try await store.forgetUnsettled(root: new)
   }
