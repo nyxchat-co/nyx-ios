@@ -356,8 +356,15 @@ public actor CallController {
   /// otherwise the call goes on ringing.
   public func cancelQuestion() async {
     if holdsAnswer { return await declineHeldAnswer() }
+    let asked: String? =
+      switch question {
+      case .ipWarning(let callID, _, _): callID
+      case .waitingIpWarning(let callID): callID
+      case nil: nil
+      }
     question = nil
     publish()
+    if let asked { await handle(.answerTakenBack(callID: asked)) }
   }
 
   /// The person answered the call `callID`, and something still stands before the answer.

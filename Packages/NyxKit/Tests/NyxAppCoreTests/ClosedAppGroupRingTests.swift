@@ -4,6 +4,7 @@ import NyxData
 import NyxDomain
 import NyxFoundation
 import NyxL10n
+import NyxLogicTestSupport
 import NyxPay
 import NyxPersistence
 import NyxProtocol
@@ -178,6 +179,36 @@ struct ClosedAppGroupRingTests {
 
     #expect(await container.isCallOnMailbox(root: root))
     try await end(harness)
+  }
+
+  @Test("no word about a call leaves while the level changes or waits to, or is being raised")
+  func wordsWaitForTheLevel() async throws {
+    let container = try ContainerHarness().container
+    keepPreferencesInMemory(of: container)
+    // A change that waits in its turn: a lowering asks which device this is
+    let (asked, answer) = AsyncStream.makeStream(of: Void.self)
+    let levels = container.singles.value("setPrivacyLevel") {
+      let levels = SetPrivacyLevelUseCase(
+        routes: FakeMediatorRouteRepository(level: .tor), push: container.pushRegistrar)
+      levels.setRole {
+        for await _ in asked {}
+        return .main
+      }
+      return levels
+    }
+    #expect(container.mediatorRouteRepository.chooseInitialLevel(.standard))
+    let gate = container.callWordGate
+    #expect(gate.isStandardSettled())
+
+    let change = Task { await levels(.standard) }
+    #expect(await waitUntil { levels.isSwitching })
+    #expect(!gate.isStandardSettled())
+
+    answer.finish()
+    _ = await change.value
+    #expect(gate.isStandardSettled())
+    container.mediatorRouteStore.setRaisePending(true)
+    #expect(!gate.isStandardSettled())
   }
 
   @Test("an answered one-to-one push ring ends the group ring that sounds")
