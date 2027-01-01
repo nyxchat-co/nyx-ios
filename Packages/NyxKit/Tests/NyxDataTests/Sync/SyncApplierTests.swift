@@ -53,6 +53,8 @@ struct SyncApplierTests {
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
     let log = effects
+    let queue = outbox
+    let account = AccountStore(database: db.database)
     applier = SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,
@@ -61,6 +63,13 @@ struct SyncApplierTests {
         readvertise: { log.add("readvertise \($0)") },
         inbound: { log.add("inbound \($0)") },
         applySettings: { name, level in
+          // The name goes as the container takes it: in one step with the queueing of our own
+          if let name {
+            try await queue.takeName(name, in: transaction) {
+              try await account.setDisplayName(name)
+            }
+          }
+          if level != nil { await log.takingOver() }
           try log.settings("settings \(name ?? "-") \(level?.rawValue ?? "-")")
         },
         tellLevel: {
@@ -536,6 +545,36 @@ struct SyncApplierTests {
     #expect(try await queuedSettings().map { $0.optString("name") } == ["New"])
   }
 
+  @Test("a rename made while the level is taken over stays, here and in the queue")
+  func renameDuringTakeover() async throws {
+    let account = AccountStore(database: db.database)
+    let outbox = outbox
+    effects.onTakeover {
+      // The person's own save: no part of the apply under way
+      await Task.detached {
+        try? await account.setDisplayName("Mine")
+        await outbox.settingsChanged(name: "Mine", level: nil)
+      }.value
+    }
+
+    try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New", level: "maximum"))])
+
+    #expect(try await account.get()?.displayName == "Mine")
+    #expect(try await queuedSettings().map { $0.optString("name") } == ["Mine"])
+  }
+
+  @Test("a name that waits is rewritten even when the level cannot be taken over")
+  func nameWithAFailedLevel() async throws {
+    await outbox.settingsChanged(name: "Old", level: nil)
+    effects.failSettings(true)
+
+    await #expect(throws: (any Error).self) {
+      try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New", level: "maximum"))])
+    }
+
+    #expect(try await queuedSettings().map { $0.optString("name") } == ["New"])
+  }
+
   @Test("a linked device's raise that could not be taken is taken when its frame comes again")
   func mainRetriesARaise() async throws {
     effects.failSettings(true)
@@ -775,6 +814,14 @@ final class EffectLog: Sendable {
   func onTell(_ action: @escaping @Sendable () async -> Void) { telling.withLock { $0 = action } }
 
   func told() async { await telling.withLock { $0 }?() }
+
+  private let takeover = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  func onTakeover(_ action: @escaping @Sendable () async -> Void) {
+    takeover.withLock { $0 = action }
+  }
+
+  func takingOver() async { await takeover.withLock { $0 }?() }
 
   func settings(_ line: String) throws {
     if settingsFail.withLock({ $0 }) { throw CancellationError() }

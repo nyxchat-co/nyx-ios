@@ -120,7 +120,7 @@ struct SyncOutboxTests {
     #expect(try await queuedName() == "Later")
   }
 
-  @Test("a name from another device is stored only once a save being queued is queued")
+  @Test("a name from another device waits for a save being queued, and rewrites it")
   func remoteName() async throws {
     try await link("d2")
     let account = AccountStore(database: storage.database)
@@ -133,12 +133,10 @@ struct SyncOutboxTests {
 
     let ours = Task { await outbox.settingsChanged(name: "Ours", level: nil) }
     #expect(await waitUntil { routes.isHeld })
-    let queuedFirst = OSAllocatedUnfairLock<String?>(initialState: nil)
     let taken = OSAllocatedUnfairLock(initialState: false)
-    let theirs = Task { [store] in
-      try await outbox.takeName {
-        let row = try await store.pending(deviceId: "d2").first
-        queuedFirst.withLock { $0 = row?.body }
+    let transaction = GRDBTransactionRunner(database: storage.database)
+    let theirs = Task {
+      try await outbox.takeName("Theirs", in: transaction) {
         try await account.setDisplayName("Theirs")
       }
       taken.withLock { $0 = true }
@@ -148,7 +146,7 @@ struct SyncOutboxTests {
     await ours.value
     try await theirs.value
 
-    #expect(queuedFirst.withLock { $0 }?.contains("Ours") == true)
+    #expect(try await queuedName() == "Theirs")
   }
 
   private func queuedName() async throws -> String? {

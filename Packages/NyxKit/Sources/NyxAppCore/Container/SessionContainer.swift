@@ -365,7 +365,7 @@ public final class SessionContainer: Sendable {
           },
           applySettings: { [unowned self] name, level in
             if let name {
-              try await syncOutbox.takeName {
+              try await syncOutbox.takeName(name, in: transaction) {
                 try await accountStore.setDisplayName(name)
                 try await groupMemberStore.setOurName(name)
               }

@@ -509,11 +509,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  /// Stores, with `keep`, a name another device gave the account, between two saves of ours being
-  /// queued: one that read the old name is queued by then, where the applier's rewrite reaches it,
-  /// and a later one reads the new name.
-  public func takeName(_ keep: @Sendable () async throws -> Void) async throws {
-    try await numbering.withLock(keep)
+  /// Another device named the account `name`: `keep` stores it, and a `settings` item still queued
+  /// with another name takes it, which would otherwise take it back under the rev of an answer. In
+  /// one write, between two saves of ours being queued: one that read the old name is queued by
+  /// then, and a later one reads the new name.
+  public func takeName(
+    _ name: String, in transaction: any DatabaseTransactionRunner,
+    keep: @Sendable () async throws -> Void
+  ) async throws {
+    try await numbering.withLock {
+      try await transaction {
+        try await keep()
+        try await store.renameQueuedSettings(to: name)
+      }
+    }
   }
 
   /// The main device's level, said by itself and not for a change the person made: in answer to a
