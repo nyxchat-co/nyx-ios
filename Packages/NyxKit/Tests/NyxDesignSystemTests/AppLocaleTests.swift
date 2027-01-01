@@ -65,7 +65,7 @@ struct AppLocaleTests {
     #expect(picker.locale?.language.languageCode == .serbian)
   }
 
-  @Test("the picker shows the months of the picked language's calendar")
+  @Test("the picker counts in the Gregorian calendar in every language, as the texts do")
   func pickerCalendar() throws {
     let localizer = try localizer(phone: "en_US")
     localizer.preferredLanguage = .persian
@@ -75,7 +75,8 @@ struct AppLocaleTests {
 
     let picker = try #require(datePicker(in: host.rootWindow))
 
-    #expect(picker.calendar.identifier == .persian)
+    #expect(picker.locale?.language.languageCode == .persian)
+    #expect(picker.calendar.identifier == .gregorian)
   }
 
   @Test(
