@@ -20,4 +20,12 @@ struct PresenceDeadlineTests {
 
     #expect(deadline.contains(month), "\(deadline)")
   }
+
+  @Test("the deadline is counted in the calendar of the locale, not the phone's")
+  func localeCalendar() {
+    let deadline = PresenceCopy.deadline(
+      1_797_336_000_000, locale: Locale(identifier: "en_US@calendar=buddhist"))
+
+    #expect(deadline.contains("2569"), "\(deadline)")
+  }
 }

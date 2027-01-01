@@ -146,8 +146,8 @@ public struct MessageSearchResultItem: View {
   }
 
   /// When the message was sent, as the result shows it (`formatSearchResultTimestamp`): hours and
-  /// minutes on a 24 hour clock today, the short weekday this week, the month and day this year,
-  /// and the month, day and year before, in `locale` and `timeZone`.
+  /// minutes on a 24 hour clock today, the short weekday this week, the day and month this year,
+  /// and with the year before, in the order and punctuation of `locale`, in `timeZone`.
   ///
   /// The day and the week are `now`'s in the Gregorian calendar of `locale`, which picks the
   /// first day of the week and how many days the first week of a year needs, as `java.util.Calendar`
@@ -177,16 +177,13 @@ public struct MessageSearchResultItem: View {
     formatter.calendar = calendar
     formatter.locale = locale
     formatter.timeZone = timeZone
-    formatter.dateFormat =
-      if isToday {
-        "HH:mm"
-      } else if isThisWeek {
-        "EEE"
-      } else if isThisYear {
-        "MMM d"
-      } else {
-        "MMM d, yyyy"
-      }
+    if isToday {
+      formatter.dateFormat = "HH:mm"
+    } else if isThisWeek {
+      formatter.dateFormat = "EEE"
+    } else {
+      formatter.setLocalizedDateFormatFromTemplate(isThisYear ? "dMMM" : "dMMMy")
+    }
     return formatter.string(from: date)
   }
 }

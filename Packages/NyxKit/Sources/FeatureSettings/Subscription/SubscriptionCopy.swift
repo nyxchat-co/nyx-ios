@@ -34,7 +34,9 @@ enum SubscriptionCopy {
   /// The UTC calendar day in the locale's medium style, whatever zone the phone is in.
   static func day(_ date: Date, locale: Locale) -> String {
     date.formatted(
-      Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: .gmt))
+      Date.FormatStyle(
+        date: .abbreviated, time: .omitted, locale: locale, calendar: locale.calendar,
+        timeZone: .gmt))
   }
 
   static func daysLeft(_ days: Int?) -> String? {

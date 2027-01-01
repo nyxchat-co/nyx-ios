@@ -1,5 +1,6 @@
 import NyxBlobCrypto
 import NyxDomain
+import NyxL10n
 import NyxProtocol
 
 /// The document "Save to device" creates (`docs/protocols/attachments.md`, "Descriptor:
@@ -20,8 +21,8 @@ import NyxProtocol
 ///   after the name's last dot when it is 1 to 16 ASCII letters and digits, a letter among them; a
 ///   dot inside a name otherwise stays (`minutes.v2.pdf`, `Meeting 10.30`). The part before the
 ///   first dot always stays, as the gateway keeps it. An item without a name takes its kind's word
-///   (`photo`, `video`, `voice-message`, `file`), and so does a name stripping would leave empty,
-///   which a sanitised name never is.
+///   in the app's language (`word(of:)`, `Nyx photo`), as a shared copy of it does, and so does a
+///   name stripping would leave empty, which a sanitised name never is.
 /// - **A name that already says its type** stays as sent: one whose only extension, in any case, is
 ///   the type's own (`REPORT.PDF` and `photo.jpeg` holding what they say).
 ///
@@ -87,10 +88,21 @@ enum SavedDocuments {
       "vbs", "vbe", "jse", "wsf", "wsh", "ps1", "psm1", "sh", "deb", "rpm",
     ]).map(CodeUnitKey.init))
 
-  /// The document a save of an item of `kind`, claimed as `claimedType`, whose bytes sniffed as
-  /// `sniffedType` and which is named `filename` (nil or blank for none), creates.
+  /// The words an item without a file name is named by, shared or saved: "Nyx photo" in English.
+  static func word(of kind: AttachmentKind) -> String {
+    switch kind {
+    case .image: L10n.string(.attachmentShareNamePhoto)
+    case .video: L10n.string(.attachmentShareNameVideo)
+    case .voice: L10n.string(.attachmentShareNameVoice)
+    case .file: L10n.string(.attachmentShareNameFile)
+    }
+  }
+
+  /// The document a save of an item claimed as `claimedType`, whose bytes sniffed as `sniffedType`
+  /// and which is named `filename` (nil or blank for none), creates. `kindWord` is the `word(of:)`
+  /// its kind, which names it when its own name cannot.
   static func of(
-    kind: AttachmentKind, claimedType: String, sniffedType: SniffedType, filename: String?
+    claimedType: String, sniffedType: SniffedType, filename: String?, kindWord: String
   ) -> SaveDocument {
     let type = typeOf(claimedType, sniffedType)
     let fileExtension = extensions[type]
@@ -101,13 +113,13 @@ enum SavedDocuments {
     if let name, saysType(name, savedExtension) {
       return SaveDocument(fileName: name, mediaType: mediaType)
     }
-    let stem = name.map(stem).flatMap { $0.isEmpty ? nil : $0 } ?? kindWord(kind)
+    let stem = name.map(stem).flatMap { $0.isEmpty ? nil : $0 } ?? kindWord
     // The sanitiser keeps the extension and cuts the stem, and the cut can end it on a
     // borrowed extension stripping had looked past (`….exebc` cut to `….exe`): strip again.
     let sanitized = FilenameSanitizer.sanitize("\(stem).\(savedExtension)")
     let cut = lastDot(sanitized).map { before($0, in: sanitized) } ?? sanitized
     let stripped = withoutBorrowedExtensions(cut)
-    let kept = stripped.isEmpty ? kindWord(kind) : stripped
+    let kept = stripped.isEmpty ? kindWord : stripped
     return SaveDocument(fileName: "\(kept).\(savedExtension)", mediaType: mediaType)
   }
 
@@ -185,14 +197,5 @@ enum SavedDocuments {
 
   private static func after(_ dot: String.UnicodeScalarView.Index, in name: String) -> String {
     String(String.UnicodeScalarView(name.unicodeScalars[name.unicodeScalars.index(after: dot)...]))
-  }
-
-  private static func kindWord(_ kind: AttachmentKind) -> String {
-    switch kind {
-    case .image: "photo"
-    case .video: "video"
-    case .voice: "voice-message"
-    case .file: FilenameSanitizer.fallback
-    }
   }
 }
