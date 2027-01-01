@@ -46,17 +46,11 @@ struct SystemPresenceScheduler: PresenceScheduler {
       center.removePendingNotificationRequests(
         withIdentifiers: Self.stages.map(Self.notificationIdentifier(stage:)))
       let shown = Set(await center.deliveredNotifications().map(\.request.identifier))
-      // Whatever of an earlier plan is in Notification Centre goes, except a stage that is out and
-      // still true, and a stage that fired while the app was not running and is due now, which is
-      // not alerted a second time
-      var remove: [String] = []
-      for stage in Self.stages where !plan.shownStages.contains(stage) {
-        let identifier = Self.notificationIdentifier(stage: stage)
-        let due = plan.reminders.first { $0.stage == stage }?.delayMs ?? 1
-        if due <= 0 && shown.contains(identifier) { continue }
-        remove.append(identifier)
-      }
-      center.removeDeliveredNotifications(withIdentifiers: remove)
+      // Whatever of an earlier plan is in Notification Centre goes, except what the plan keeps. A
+      // stage that fired while the app was not running and is due now is not alerted a second time
+      let stale = Self.stages.filter { !plan.shownStages.contains($0) }
+      center.removeDeliveredNotifications(
+        withIdentifiers: stale.map(Self.notificationIdentifier(stage:)))
       for reminder in plan.reminders {
         let identifier = Self.notificationIdentifier(stage: reminder.stage)
         if reminder.delayMs <= 0 && shown.contains(identifier) { continue }
