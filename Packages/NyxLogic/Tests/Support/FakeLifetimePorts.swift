@@ -310,6 +310,7 @@ public final class FakeMessageControlRepository: MessageControlRepository {
 public final class FakeMessageLifetimeRepository: MessageLifetimeRepository {
   /// One call, with its arguments.
   public enum Call: Sendable, Hashable {
+    case startMissingClocks
     case expireDue
     case consumeViewOnceBacklog
     case openViewOnce(messageId: String)
@@ -318,6 +319,7 @@ public final class FakeMessageLifetimeRepository: MessageLifetimeRepository {
 
   /// What each member answers.
   public struct Stubs: Sendable {
+    public var startMissingClocks: @Sendable () async throws -> Void = {}
     public var expireDue: @Sendable () async throws -> ExpiryResult = {
       ExpiryResult(expired: 0, heldBack: 0)
     }
@@ -359,6 +361,10 @@ public final class FakeMessageLifetimeRepository: MessageLifetimeRepository {
       state.calls.append(call)
       return stub(state.stubs)
     }
+  }
+
+  public func startMissingClocks() async throws {
+    try await record(.startMissingClocks, \.startMissingClocks)()
   }
 
   public func observeNextExpiry() -> AsyncThrowingStream<Int64?, any Error> {

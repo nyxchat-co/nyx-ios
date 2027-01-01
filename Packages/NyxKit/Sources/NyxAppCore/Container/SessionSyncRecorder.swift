@@ -10,8 +10,8 @@ struct SessionSyncRecorder: SyncRecording {
     self.target = target
   }
 
-  func sent(conversationId: String, inner: String) async {
-    await target().sent(conversationId: conversationId, inner: inner)
+  func sent(conversationId: String, inner: String, sentAt: Int64?) async {
+    await target().sent(conversationId: conversationId, inner: inner, sentAt: sentAt)
   }
 
   func read(conversationId: String, until: Int64, wireIds: [String]) async {

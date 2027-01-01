@@ -27,7 +27,13 @@ final class RecordingSync: SyncRecording {
 
   private func add(_ line: String) { lines.withLock { $0.append(line) } }
 
-  func sent(conversationId: String, inner: String) async {
+  private let times = OSAllocatedUnfairLock(initialState: [Int64?]())
+
+  /// The `sentAt` of every `sent`, in order.
+  var sentTimes: [Int64?] { times.withLock { $0 } }
+
+  func sent(conversationId: String, inner: String, sentAt: Int64?) async {
+    times.withLock { $0.append(sentAt) }
     let type = (try? JSONObject(parsing: inner))?.optString("type", fallback: "") ?? ""
     add("sent \(conversationId) \(type.split(separator: "/").last ?? "")")
   }

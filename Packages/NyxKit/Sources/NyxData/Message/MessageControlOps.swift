@@ -334,6 +334,17 @@ enum MessageControlOps {
     return conversation.disappearSecs > 0 ? conversation.disappearSecs : nil
   }
 
+  /// When a message another device of ours sent disappears here: its lifetime after `sentAt`, when
+  /// it left that device, which is never counted from later than `now`. A device that does not say
+  /// when has it counted from `now`: the message may stay a little longer, and is not lost. Nil for
+  /// one with no lifetime, and in a chat without timers.
+  static func expiryOfSent(
+    in type: ConversationType?, ttlSecs: Int?, sentAt: Int64?, now: Int64
+  ) -> Int64? {
+    guard type == .direct || type == .group, let ttlSecs else { return nil }
+    return min(sentAt ?? now, now) + Int64(ttlSecs) * 1_000
+  }
+
   /// The timer a message sent into `conversation` carries on the wire: the setting and its
   /// revision once the chat has had one (`docs/protocols/whistles.md`, "Messages, receipts and the
   /// ratchet"), so a peer that missed the `chat-timer` frame learns it from the next message. Nil

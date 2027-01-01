@@ -101,7 +101,7 @@ struct CallHandledSyncTests {
     wire.sent.flatMap { frame -> [(String, JSONObject)] in
       let body = (try? JSONObject(parsing: frame.envelope))?.opt("body")
       return SyncBody.decode(body).compactMap {
-        guard case .sent(_, let inner) = $0 else { return nil }
+        guard case .sent(_, let inner, _) = $0 else { return nil }
         return (frame.to, inner)
       }
     }

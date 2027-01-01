@@ -85,7 +85,9 @@ public struct SyncSettingsState: Sendable, Hashable {
 /// `snapshot`, `ask`, `answer`, `tokens`, `ring`, `unlink`, `account-delete`, `left`) are kept as the
 /// object that came in, without its `t`.
 public enum SyncItem: Sendable, Equatable {
-  case sent(conv: String, inner: JSONObject)
+  /// A message or control frame the sender wrote. `sentAt` is when a message left that device
+  /// (epoch ms), where its clock started; nil where the item does not say.
+  case sent(conv: String, inner: JSONObject, sentAt: Int64? = nil)
   case recv(conv: String, from: String, receivedAt: Int64, inner: JSONObject)
   /// `ids` are the wire ids of the messages just read, the newest last; nil from an app that does
   /// not name them.
@@ -110,7 +112,7 @@ public enum SyncItem: Sendable, Equatable {
   /// The chat the item is about, when it names one.
   public var conversationId: String? {
     switch self {
-    case .sent(let conv, _), .recv(let conv, _, _, _), .read(let conv, _, _),
+    case .sent(let conv, _, _), .recv(let conv, _, _, _), .read(let conv, _, _),
       .localDelete(let conv, _):
       conv
     case .conv(let state): state.conv
@@ -121,15 +123,17 @@ public enum SyncItem: Sendable, Equatable {
   static let fieldType = "t"
   static let fieldConv = "conv"
   static let fieldInner = "inner"
+  static let fieldSentAt = "sent_at"
 
   /// The item as it goes in the `items` array.
   public func encoded() -> JSONObject {
     var json = JSONObject()
     json.put(Self.fieldType, kind.rawValue)
     switch self {
-    case .sent(let conv, let inner):
+    case .sent(let conv, let inner, let sentAt):
       json.put(Self.fieldConv, conv)
       json.put(Self.fieldInner, inner)
+      if let sentAt { json.put(Self.fieldSentAt, sentAt) }
     case .recv(let conv, let from, let receivedAt, let inner):
       json.put(Self.fieldConv, conv)
       json.put("from", from)
@@ -170,7 +174,8 @@ public enum SyncItem: Sendable, Equatable {
     case .sent:
       guard let conv = json.optNonEmptyString(fieldConv), let inner = json.optJSONObject(fieldInner)
       else { return nil }
-      return .sent(conv: conv, inner: inner)
+      let sentAt = json.optLong(fieldSentAt)
+      return .sent(conv: conv, inner: inner, sentAt: sentAt > 0 ? sentAt : nil)
     case .recv:
       guard let conv = json.optNonEmptyString(fieldConv), let from = json.optNonEmptyString("from"),
         let inner = json.optJSONObject(fieldInner), json.has("received_at")
