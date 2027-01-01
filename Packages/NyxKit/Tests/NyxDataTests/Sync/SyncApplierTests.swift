@@ -24,6 +24,7 @@ struct SyncApplierTests {
 
   private let db: TestDatabase
   private let effects = EffectLog()
+  private let clock = ManualClock(wallMillis: 10_000)
   private let applier: SyncApplier
   private let store: SyncStore
   private let outbox: SyncOutbox
@@ -31,7 +32,7 @@ struct SyncApplierTests {
   init() async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
-    let clock = ManualClock(wallMillis: 10_000)
+    let clock = self.clock
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
       messageStore: db.messages, conversationStore: db.conversations,
@@ -83,8 +84,8 @@ struct SyncApplierTests {
         leaveGroup: { log.add("leaveGroup \($0) erase=\($1) \($2.id) \($2.at)") },
         removeMember: { conv, did, _ in log.add("removeMember \(conv) \(did)") },
         members: { _ in log.add("members") },
-        storeAttachment: { conv, did, wireId, _, bytes, _ in
-          log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
+        storeAttachment: { conv, did, wireId, _, bytes, _, sentAt in
+          log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0) \(sentAt ?? 0)")
         },
         readElsewhere: { log.add("readElsewhere") },
         noteToSelf: { "note-1" }, quietNotice: { log.add("notice \($0)") }),
@@ -115,6 +116,54 @@ struct SyncApplierTests {
 
   private func incoming(_ id: String, at: Int64) async throws {
     try await db.store(message(id, in: Self.chat, from: Self.peer, at: at, status: .delivered))
+  }
+
+  private static func timed(_ text: String) -> String {
+    #"{"text":"\#(text)","timer":{"secs":60,"rev":1}}"#
+  }
+
+  // Written two hours before it is applied: sent 10 s ago, said by nobody, and said to be ahead
+  @Test(
+    "a sent text with a timer goes that long after it left, and after now where nothing says when",
+    arguments: [
+      (Int64(7_200_000), Int64(7_260_000)), (nil, 7_270_000), (9_000_000, 7_270_000),
+    ] as [(Int64?, Int64)])
+  func sentStartsItsClock(sentAt: Int64?, goes: Int64) async throws {
+    clock.advance(by: .seconds(7_200))
+
+    try await apply([
+      .sent(
+        conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500),
+        sentAt: sentAt)
+    ])
+
+    let row = try #require(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1"))
+    #expect(row.ttlSecs == 60 && row.expiresAt == goes && row.timestamp == 500)
+  }
+
+  @Test("a sent text whose time is over is not stored: what the sweep leaves behind is")
+  func sentAlreadyOverIsNotStored() async throws {
+    try await db.messages.upsertPendingOp(
+      MessagePendingOpRecord(
+        targetSenderDid: Self.ours, targetWireId: "w1", kind: PendingOpKind.reaction.rawValue,
+        actorDid: Self.peer, conversationId: Self.chat, payload: "{}", at: 1, receivedAt: 1))
+    clock.advance(by: .seconds(120))
+
+    try await apply([
+      .sent(
+        conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500),
+        sentAt: 60_000)
+    ])
+
+    #expect(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1") == nil)
+    #expect(
+      try await db.messages.isTombstoned(senderDid: Self.ours, wireId: "w1", now: 130_000))
+    #expect(
+      try await db.messages.countPendingOps(conversationId: Self.chat, actorDid: Self.peer) == 0)
+    let chat = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(chat.disappearSecs == 60 && chat.timestamp == 500)
   }
 
   @Test("a note's sent text is filed in this device's own note, and its delete removes it")
@@ -172,14 +221,14 @@ struct SyncApplierTests {
   func sentOtherTypes() async throws {
     try await apply([
       .sent(conv: Self.chat, inner: inner("c1", .chatDelete, "{}")),
-      .sent(conv: Self.chat, inner: inner("a1", .attachment, #"{"items":[]}"#)),
+      .sent(conv: Self.chat, inner: inner("a1", .attachment, #"{"items":[]}"#), sentAt: 450),
       .sent(conv: Self.chat, inner: inner("g1", .groupLeave, Self.leaveBody)),
       .sent(conv: Self.chat, inner: inner("g3", .groupLeave, #"{"group_id":"other"}"#)),
     ])
 
     #expect(
       effects.events == [
-        "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true",
+        "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true 450",
         "leaveGroup \(Self.chat) erase=true g1 500",
       ])
   }

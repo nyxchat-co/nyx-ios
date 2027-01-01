@@ -49,6 +49,20 @@ struct RunMessageExpiryUseCaseTests {
     work.cancel()
   }
 
+  @Test("starts the missing clocks once, ahead of the first sweep, and sweeps when that fails")
+  func startsMissingClocksFirst() async {
+    struct Boom: Error {}
+    lifetime.stub { $0.startMissingClocks = { throw Boom() } }
+    lifetime.nextExpiry.set(wall.now - 1)
+    let work = start()
+
+    #expect(await waitUntil { expireCount == 1 })
+    #expect(
+      lifetime.calls.filter { $0 != .consumeViewOnceBacklog }
+        == [.startMissingClocks, .expireDue])
+    work.cancel()
+  }
+
   @Test("ends at once when the session is not usable")
   func endsWithoutAUsableSession() async throws {
     usable.usable = false

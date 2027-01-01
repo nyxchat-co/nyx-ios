@@ -7,7 +7,9 @@
 public protocol SyncRecording: Sendable {
   /// A message or control frame of ours went to a peer and the mediator took it. `inner` is the
   /// inner message that was sealed, `{id, type, body, created_time}`, with a text `body`.
-  func sent(conversationId: String, inner: String) async
+  /// `sentAt` (epoch ms) is when a message left this device, where its clock started; nil for a
+  /// control frame.
+  func sent(conversationId: String, inner: String, sentAt: Int64?) async
 
   /// The chat `conversationId` was read up to `until` (epoch ms). `wireIds` are the messages just
   /// marked, as far as they are known, the newest last.
@@ -87,6 +89,9 @@ public protocol SyncRecording: Sendable {
 }
 
 extension SyncRecording {
+  public func sent(conversationId: String, inner: String) async {
+    await sent(conversationId: conversationId, inner: inner, sentAt: nil)
+  }
   public func sessionReady(ourDid: String, peerDid: String) async {}
   public func chatEnded(conversationId: String, moved: Bool) async {}
   public func sendSoon() async {}

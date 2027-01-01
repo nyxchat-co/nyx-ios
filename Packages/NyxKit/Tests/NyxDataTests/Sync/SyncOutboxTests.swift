@@ -181,6 +181,23 @@ struct SyncOutboxTests {
     #expect(try await store.pending(deviceId: "d2").isEmpty)
   }
 
+  @Test("a sent message says when it left this device")
+  func sentSaysWhenItLeft() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner, sentAt: 400)
+
+    await outbox.flush()
+
+    let frame = try #require(wire.sent.first)
+    let item = SyncBody.decode(try JSONObject(parsing: frame.envelope).opt("body")).first
+    guard case .sent(_, _, let sentAt)? = item else {
+      Issue.record("not a sent item")
+      return
+    }
+    #expect(sentAt == 400)
+  }
+
   @Test("the main device alone queues the member list its members got")
   func rosterOfTheMainDevice() async throws {
     let envelope =
@@ -249,7 +266,7 @@ struct SyncOutboxTests {
     #expect(wire.sent.isEmpty, "called in a transaction")
     for id in ["d2", "d3"] {
       let row = try #require(try await store.pending(deviceId: id).first)
-      guard case .sent(_, let inner)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {
+      guard case .sent(_, let inner, _)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {
         Issue.record("not a sent item")
         return
       }

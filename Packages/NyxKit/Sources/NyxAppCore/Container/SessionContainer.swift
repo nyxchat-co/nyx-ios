@@ -403,13 +403,14 @@ public final class SessionContainer: Sendable {
           members: { [unowned self] in
             try await incomingGroupMessageHandler.handleOwnMembers($0)
           },
-          storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
+          storeAttachment: {
+            [unowned self] conversationId, ourDid, wireId, body, bytes, at, sentAt in
             guard let conversation = try await messageRepository.getConversationById(conversationId)
             else { return }
             let localId = WireLimits.newID()
             let stored = try await incomingAttachmentRepository.storeSentDescriptor(
               conversation: conversation, messageId: localId, wireId: wireId, ourDid: ourDid,
-              body: body, bodyBytes: bytes, at: at)
+              body: body, bodyBytes: bytes, at: at, sentAt: sentAt)
             if stored == .stored { app.transferManager.onDescriptorStored(messageId: localId) }
           },
           readElsewhere: { [unowned self] in await app.clearReadChatNotice() },
