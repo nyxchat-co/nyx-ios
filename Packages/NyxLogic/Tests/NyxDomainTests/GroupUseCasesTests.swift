@@ -287,6 +287,18 @@ struct LeaveGroupUseCaseTests {
     #expect(result.value != nil)
   }
 
+  @Test("should hand the repository the member the admin named to take over")
+  func handsOnTheSuccessor() async {
+    groupRepository.stub { stubs in
+      stubs.leaveGroup = { _ in .success(GroupFanOutResult(sent: 1, queued: 0)) }
+    }
+
+    let result = await useCase(groupId: "group-1", successor: "did:key:zBob")
+
+    #expect(result.value != nil)
+    #expect(groupRepository.calls == [.handGroupTo(groupId: "group-1", successor: "did:key:zBob")])
+  }
+
   @Test("should send the deletes still owed before it leaves, and leave when the flush hangs")
   func flushesFirst() async {
     controlOutbox.stub { stubs in
@@ -315,5 +327,37 @@ struct LeaveGroupUseCaseTests {
     let result = await useCase(groupId: "group-1")
 
     #expect(result.failure != nil)
+  }
+}
+
+@Suite("Asking who takes over", .timeLimit(.minutes(1)))
+struct AskSuccessorUseCaseTests {
+  @Test(
+    "asks as the leave sheet does: the members who can, by the name shown, the first one picked",
+    arguments: [
+      (true, true, true), (false, true, false), (true, false, false),
+    ])
+  func asks(isUs: Bool, onMainDevice: Bool, asked: Bool) async throws {
+    let repository = FakeGroupRepository()
+    let admin = GroupAdmin(
+      isUs: isUs, successors: ["did:b", "did:a"], unable: ["did:c"], onMainDevice: onMainDevice)
+    let members = [
+      GroupMember(name: "Ana", groupDid: "did:a"),
+      GroupMember(name: "Bo", groupDid: "did:b", nickname: "Boki"),
+      GroupMember(name: "Ceda", groupDid: "did:c"),
+    ]
+    repository.stub { stubs in
+      stubs.observeGroupAdmin = { _ in TestStreams.of(admin) }
+      stubs.getGroupMembers = { _ in TestStreams.of(members) }
+    }
+
+    let choice = try await AskSuccessorUseCase(groupRepository: repository)("group-1")
+
+    let expected = SuccessorChoice(
+      candidates: [
+        SuccessorCandidate(groupDid: "did:b", name: "Boki"),
+        SuccessorCandidate(groupDid: "did:a", name: "Ana"),
+      ], chosen: "did:b", someNotListed: true)
+    #expect(choice == (asked ? expected : nil))
   }
 }

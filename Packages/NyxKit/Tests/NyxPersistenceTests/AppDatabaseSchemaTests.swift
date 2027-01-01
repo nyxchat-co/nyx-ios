@@ -272,7 +272,27 @@ struct AppDatabaseSchemaTests {
     #expect(try await database.read { db in try count(db, "contact_pictures") } == 0)
   }
 
-  /// A file as 1.0.2 left it, with a group and three calls of it.
+  @Test("a leave queued before the upgrade is still owed, and names nobody")
+  func shippedLeaveNamesNobody() async throws {
+    let directory = try TestDirectory()
+    try plantShipped(in: directory)
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    let store = GroupLeaveOutboxStore(database: database)
+    let before = GroupLeaveOutboxRecord(
+      groupId: "g2", recipientDid: "did:a", ourGroupDid: "did:me", queuedAt: 1000, erase: true)
+    #expect(try await store.getQueued(groupId: "g2") == [before])
+
+    let named = GroupLeaveOutboxRecord(
+      groupId: "g2", recipientDid: "did:b", ourGroupDid: "did:me", queuedAt: 2000,
+      successorDid: "did:b")
+    try await store.enqueue([named])
+    #expect(try await store.getQueued(groupId: "g2") == [before, named])
+  }
+
+  /// A file as 1.0.2 left it, with a group, three calls of it and a leave still owed.
   private func plantShipped(in directory: TestDirectory) throws {
     let shipped = [
       AppDatabaseSchema.statements, AppDatabaseSchema.callStatements,
@@ -283,6 +303,7 @@ struct AppDatabaseSchemaTests {
       .map {
         $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
       }
+      .map { $0.replacing(" `successor_did` TEXT,", with: "") }
     // Byte for byte what a build at 41 ran
     let digest = SHA256.hash(data: Data(shipped.joined(separator: "\n").utf8))
       .map { String(format: "%02x", $0) }.joined()
@@ -301,6 +322,10 @@ struct AppDatabaseSchemaTests {
           ('ours', 'g1', 'did:me', NULL, 0, 2000, 3000, 1), \
           ('theirs', 'g1', 'did:a', NULL, 1, 4000, 5000, 0), \
           ('on', 'g1', 'did:a', 'secret', 0, 6000, NULL, 0)
+          """,
+          """
+          INSERT INTO group_leave_outbox (group_id, recipient_did, our_group_did, queued_at, erase) \
+          VALUES ('g2', 'did:a', 'did:me', 1000, 1)
           """,
         ]), in: directory)
   }

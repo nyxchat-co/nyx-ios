@@ -30,16 +30,20 @@ public struct GroupLeaveOutboxRecord: Codable, Hashable, Sendable, FetchableReco
   /// Whether the leave also asks the recipient to delete every message we sent to the group; every
   /// retry carries it.
   public var erase: Bool
+  /// The member the leaving admin hands the group to, on every row of that leave; nil for any other
+  /// leave.
+  public var successorDid: String?
 
   public init(
     groupId: String, recipientDid: String, ourGroupDid: String, queuedAt: Int64,
-    erase: Bool = false
+    erase: Bool = false, successorDid: String? = nil
   ) {
     self.groupId = groupId
     self.recipientDid = recipientDid
     self.ourGroupDid = ourGroupDid
     self.queuedAt = queuedAt
     self.erase = erase
+    self.successorDid = successorDid
   }
 
   /// The columns, in Room's order, under Room's names.
@@ -49,6 +53,7 @@ public struct GroupLeaveOutboxRecord: Codable, Hashable, Sendable, FetchableReco
     case ourGroupDid = "our_group_did"
     case queuedAt = "queued_at"
     case erase
+    case successorDid = "successor_did"
   }
 
   public var description: String { "GroupLeaveOutboxRecord(queuedAt=\(queuedAt))" }

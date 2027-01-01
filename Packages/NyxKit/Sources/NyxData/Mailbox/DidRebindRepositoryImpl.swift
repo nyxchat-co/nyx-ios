@@ -41,6 +41,8 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     @Sendable (_ ourDid: String, _ oldRoot: String, _ newRoot: String, _ list: Data?) async throws
       -> Void
   private let groupMoves: (@Sendable () -> any GroupMoveLeave)?
+  /// Looks for a group's admin again once a member's row moved.
+  private let settleAdmin: @Sendable (_ groupId: String) async -> Void
   private let chatMoves: @Sendable () -> any ChatMoves
   private let readvertise: @Sendable (String) -> Void
   private let backupOutdated: @Sendable () -> Void
@@ -60,7 +62,8 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     chatMoves: @escaping @Sendable () -> any ChatMoves = { NoChatMoves() },
     readvertise: @escaping @Sendable (String) -> Void = { _ in },
     backupOutdated: @escaping @Sendable () -> Void = {},
-    rosterLock: AsyncLock = AsyncLock()
+    rosterLock: AsyncLock = AsyncLock(),
+    settleAdmin: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
     self.init(
       naviaRepository: naviaRepository, conversationStore: conversationStore,
@@ -69,7 +72,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       mediatorDidRepository: mediatorDidRepository, mediatorDID: mediatorDID,
       log: NyxLog(.chat), forgetMarks: forgetMarks, followDevices: followDevices,
       groupMoves: groupMoves, chatMoves: chatMoves, readvertise: readvertise,
-      backupOutdated: backupOutdated, rosterLock: rosterLock)
+      backupOutdated: backupOutdated, rosterLock: rosterLock, settleAdmin: settleAdmin)
   }
 
   init(
@@ -85,8 +88,10 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     chatMoves: @escaping @Sendable () -> any ChatMoves = { NoChatMoves() },
     readvertise: @escaping @Sendable (String) -> Void = { _ in },
     backupOutdated: @escaping @Sendable () -> Void = {},
-    rosterLock: AsyncLock = AsyncLock()
+    rosterLock: AsyncLock = AsyncLock(),
+    settleAdmin: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
+    self.settleAdmin = settleAdmin
     self.followDevices = followDevices
     self.chatMoves = chatMoves
     self.readvertise = readvertise
@@ -232,13 +237,25 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     _ group: Conversation, ourDid: String, oldDid: String, newDid: String, bundle: PeerBundle,
     devices: Data?
   ) async throws {
+    let moved = try await moveMember(
+      group, ourDid: ourDid, oldDid: oldDid, newDid: newDid, bundle: bundle, devices: devices)
+    // Outside the lock, which it takes itself: a leave that named the new DID before we knew it
+    // hands the group on now
+    if moved { await settleAdmin(group.id) }
+  }
+
+  /// - Returns: whether the member's row moved.
+  private func moveMember(
+    _ group: Conversation, ourDid: String, oldDid: String, newDid: String, bundle: PeerBundle,
+    devices: Data?
+  ) async throws -> Bool {
     try await rosterLock.withLock {
       guard group.status == .active,
         let member = try await groupMemberStore.getMember(groupId: group.id, groupDid: oldDid),
         !member.isSelf, member.leftAt == nil,
         try await addressesUs(groupId: group.id, did: ourDid)
-      else { return drop("unknown group member") }
-      guard PeerDID.isWellFormed(newDid) else { return drop("bad did") }
+      else { return refuse("unknown group member") }
+      guard PeerDID.isWellFormed(newDid) else { return refuse("bad did") }
       let isServer = try await isServerDid(newDid)
       // A roster from a member who applied the move may have named the new DID first: the same
       // member, and the old row only becomes the tombstone
@@ -246,7 +263,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       let sameMember = named.map { $0.leftAt == nil && !$0.isSelf } ?? false
       let inUse = try await isInUse(newDid, besides: group.id, sameMember: sameMember)
       if newDid == ourDid || newDid == oldDid || isServer || inUse {
-        return drop("did already in use")
+        return refuse("did already in use")
       }
 
       let moved = await naviaRepository.rebindRatchetPeer(
@@ -267,13 +284,19 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
           throw CancellationError()
         }
         try Task.checkCancellation()
-        if case .error(.validationError) = moved { return drop("bundle refused") }
+        if case .error(.validationError) = moved { return refuse("bundle refused") }
         throw RatchetSessionNotStartedError()
       }
       backupOutdated()
       try await followDevices(ourDid, oldDid, newDid, devices)
       log.info("A group member moved to a new DID")
+      return true
     }
+  }
+
+  private func refuse(_ why: StaticString) -> Bool {
+    drop(why)
+    return false
   }
 
   /// Whether a frame to `did` is for us in `groupId`: our group DID there, or either end of a move

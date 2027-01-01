@@ -44,6 +44,29 @@ struct RemoveGroupMemberUiTests {
 
   // MARK: The confirmation
 
+  @Test("warns an admin who was handed the group of members the removal does not reach")
+  func missedRemoval() {
+    var state = ChatUiState()
+    state.memberPendingRemoval = GroupMemberUi(groupDid: "did:key:zBob", name: "Bob", isSelf: false)
+    let cases: [(GroupAdmin, Bool)] = [
+      (GroupAdmin(isUs: true, unable: ["did:key:zOld"], handedToUs: true), true),
+      (GroupAdmin(isUs: true, unable: ["did:key:zBob"], handedToUs: true), false),
+      (GroupAdmin(isUs: true, unable: ["did:key:zOld"]), false),
+      (
+        GroupAdmin(
+          isUs: true, unable: ["did:key:zOld"], handedToUs: true, onMainDevice: false), false
+      ),
+    ]
+    for (admin, misses) in cases {
+      state.groupAdmin = admin
+      #expect(state.removalMissesSomeone == misses)
+    }
+
+    let texts = GroupConfirmationTexts.removeMember("Bob", missesSomeone: true)
+    #expect(texts.body.hasPrefix(L10n.string(.groupRemoveConfirmBody)))
+    #expect(texts.body.hasSuffix(L10n.string(.groupRemoveConfirmOldMembers)))
+  }
+
   @Test("should name the member, say what removing does, and answer Cancel and Remove")
   func confirmationTexts() {
     let texts = GroupConfirmationTexts.removeMember("Bob")

@@ -344,8 +344,10 @@ enum ScreenNavigation {
 
   /// The modal host created a group: its member picker,
   /// `navigate(groupMembersRoute(id)) { launchSingleTop = true }`.
-  static func modalCreatedGroup(_ groupId: String) -> NavigationEvent {
+  static func modalCreatedGroup(_ groupId: String, sameMembersAs: String? = nil) -> NavigationEvent
+  {
     .navigate(
-      route: Destinations.groupMembersRoute(groupId), options: NavOptions(launchSingleTop: true))
+      route: Destinations.groupMembersRoute(groupId, sameMembersAs: sameMembersAs),
+      options: NavOptions(launchSingleTop: true))
   }
 }

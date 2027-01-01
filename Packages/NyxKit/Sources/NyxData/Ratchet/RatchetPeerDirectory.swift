@@ -55,6 +55,14 @@ public protocol RatchetPeerDirectory: Sendable {
   /// A frame of `peerDid` to `ourDid` opened, the first since `previousAt`, after a silence longer
   /// than the mediator keeps a frame. Runs in the transaction that took the frame.
   func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws
+
+  /// Whether our group DID `ourDid` records `peerDid` as its group's admin: what a frame to them
+  /// then says (`adm`).
+  func recordsAsAdmin(ourDid: String, peerDid: String) async throws -> Bool
+
+  /// `peerDid` said in a frame to `ourDid` that it records `ourDid` as its group's admin. Runs in
+  /// the transaction that took the frame.
+  func namesUsAdmin(ourDid: String, peerDid: String) async throws
 }
 
 /// The direct chat `conversationId` whose contact is at `peerDid` now and moved away from another
@@ -212,6 +220,19 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
     guard try await devices.isMain() else { return }
     try await groupCatchUp?.heard(
       ourDid: ourDid, memberDid: try await devices.rootOf(peerDid), previousAt: previousAt)
+  }
+
+  public func recordsAsAdmin(ourDid: String, peerDid: String) async throws -> Bool {
+    try await groupMemberStore.recordsAsAdmin(ourDid: ourDid, did: peerDid)
+  }
+
+  /// Both DIDs as they came: only a frame from a member's own group DID marks them, not one of a
+  /// linked device of theirs. Our main device answers for the account, as when somebody is back.
+  public func namesUsAdmin(ourDid: String, peerDid: String) async throws {
+    guard try await groupMemberStore.markKnowsUsAdmin(ourDid: ourDid, did: peerDid) == 1,
+      try await devices.isMain()
+    else { return }
+    try await groupCatchUp?.marked(ourDid: ourDid, memberDid: peerDid)
   }
 
   public func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer? {

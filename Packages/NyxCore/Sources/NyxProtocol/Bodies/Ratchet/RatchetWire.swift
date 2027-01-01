@@ -57,6 +57,9 @@ public enum RatchetWire {
   /// The inner member that names the device list the sender used.
   public static let fieldDl = "dl"
 
+  /// The inner member of `Inner.adm`.
+  public static let fieldAdm = "adm"
+
   /// The inner message of a peer frame. Its description names the type only.
   public struct Inner: Sendable, Equatable, CustomStringConvertible {
     public let id: String
@@ -66,10 +69,12 @@ public enum RatchetWire {
     public let sentAt: Int64?
     /// The tag of the recipient root's device list the sender used (base64url of 8 bytes), or nil.
     public let dl: String?
+    /// The sender, writing from a group DID, records the recipient as that group's admin.
+    public let adm: Bool
 
     public init(
       id: String, type: String, body: String, createdTime: Int64?, sentAt: Int64? = nil,
-      dl: String? = nil
+      dl: String? = nil, adm: Bool = false
     ) {
       self.id = id
       self.type = type
@@ -77,6 +82,7 @@ public enum RatchetWire {
       self.createdTime = createdTime
       self.sentAt = sentAt
       self.dl = dl
+      self.adm = adm
     }
 
     public var description: String { "Inner(type=\(type))" }
@@ -121,10 +127,11 @@ public enum RatchetWire {
   }
 
   /// The Olm plaintext for the inner message `id`, `type`, `body`, with the time it was written,
-  /// `sentAt`, when it is a resend or a replay.
+  /// `sentAt`, when it is a resend or a replay, the `dl` tag of the recipient's device list, and
+  /// `adm` (`Inner.adm`).
   public static func innerBytes(
     id: String, type: String, body: String, createdTime: Int64, sentAt: Int64? = nil,
-    dl: String? = nil
+    dl: String? = nil, adm: Bool = false
   ) -> Data {
     var json = JSONObject()
     json.put("id", id)
@@ -133,6 +140,7 @@ public enum RatchetWire {
     json.put("created_time", createdTime)
     if let sentAt { json.put(fieldSentAt, sentAt) }
     if let dl { json.put(fieldDl, dl) }
+    if adm { json.put(fieldAdm, true) }
     return Data((json.serialized() ?? "{}").utf8)
   }
 
@@ -150,7 +158,12 @@ public enum RatchetWire {
     return Inner(
       id: id, type: type, body: body,
       createdTime: json.has("created_time") ? json.optLong("created_time") : nil,
-      sentAt: sentAtOf(json), dl: dlOf(json))
+      sentAt: sentAtOf(json), dl: dlOf(json), adm: admOf(json))
+  }
+
+  /// Only a JSON `true` counts.
+  private static func admOf(_ json: JSONObject) -> Bool {
+    if case .bool(true) = json.opt(fieldAdm) { true } else { false }
   }
 
   /// The tag an inner message names, only when it is unpadded base64url of 8 bytes: any other `dl`

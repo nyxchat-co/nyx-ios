@@ -39,7 +39,7 @@ struct LeaveGroupUiTests {
 
   @Test("should say what leaving does, and answer Cancel and Leave")
   func confirmationTexts() {
-    let texts = GroupConfirmationTexts.leaveGroup(isCreator: false)
+    let texts = GroupConfirmationTexts.leaveGroup(asAdmin: nil)
 
     #expect(texts.title == L10n.string(.groupLeaveConfirmTitle))
     #expect(texts.body == L10n.string(.groupLeaveConfirmBody))
@@ -47,11 +47,13 @@ struct LeaveGroupUiTests {
     #expect(texts.confirm == L10n.string(.groupLeaveConfirmConfirm))
   }
 
-  @Test("should tell the creator that nobody takes over the group")
-  func creatorConfirmationText() {
-    #expect(
-      GroupConfirmationTexts.leaveGroup(isCreator: true).body
-        == L10n.string(.groupLeaveConfirmBodyCreator))
+  @Test("should tell the admin on a linked device to leave on the main one, and only close")
+  func linkedAdminTexts() {
+    let texts = GroupConfirmationTexts.leaveGroup(asAdmin: .onMainDevice)
+
+    #expect(texts.body == L10n.string(.groupLeaveOnMain))
+    #expect(texts.cancel == nil)
+    #expect(texts.confirm == L10n.string(.buttonClose))
   }
 
   // MARK: After leaving

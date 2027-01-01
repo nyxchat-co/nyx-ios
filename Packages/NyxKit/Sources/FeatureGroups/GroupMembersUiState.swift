@@ -65,8 +65,15 @@ public struct GroupMembersUiState: Sendable, Hashable {
   public var failedDids: Set<String> = []
   /// True when every invite in the last attempt failed, so nothing reached the group.
   public var allInvitesFailed = false
+  /// A new group with another's members: only our contacts among them can be invited, and the
+  /// picker says so.
+  public var contactsOnly = false
 
-  public init(groupId: String = "", searchQuery: String = "", selectedDids: Set<String> = []) {
+  public init(
+    groupId: String = "", searchQuery: String = "", selectedDids: Set<String> = [],
+    contactsOnly: Bool = false
+  ) {
+    self.contactsOnly = contactsOnly
     self.groupId = groupId
     self.searchQuery = searchQuery
     self.selectedDids = selectedDids

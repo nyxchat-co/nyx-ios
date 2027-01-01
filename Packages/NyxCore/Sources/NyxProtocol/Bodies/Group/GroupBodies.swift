@@ -195,26 +195,42 @@ public struct GroupLeaveBody: Sendable, Equatable {
   /// Whether the leaver also asks the members to delete every message it sent to the group
   /// (`"erase": true`). The member is present only when it is set.
   public var erase: Bool
+  /// The group DID of the member the leaving admin hands the group to (`"admin"`); nil in every
+  /// other leave.
+  public var admin: String?
 
-  public init(groupId: String, erase: Bool = false) {
+  public init(groupId: String, erase: Bool = false, admin: String? = nil) {
     self.groupId = groupId
     self.erase = erase
+    self.admin = admin
   }
 
-  /// `{"group_id"}`, and `"erase": true` after it when the leaver asked for it.
+  /// `{"group_id"}`, `"erase": true` after it when the leaver asked for it, and `"admin"` when the
+  /// leaver names who takes over.
   public func encoded() -> JSONObject {
     var body = JSONObject(["group_id": .string(groupId)])
     if erase { body.put("erase", true) }
+    if let admin { body.put("admin", admin) }
     return body
   }
 
   /// The leave `body` carries, or nil when it is not an object or its `group_id` is blank. `erase`
-  /// is set only by the Boolean `true`: a string, a number or anything else is no request.
+  /// is set only by the Boolean `true`: a string, a number or anything else is no request. `admin`
+  /// is a string that is not blank and no longer than a DID may be.
   public static func decode(_ body: JSONValue?) -> GroupLeaveBody? {
     guard let body = body?.objectValue else { return nil }
     let groupId = text(body, "group_id")
     return AndroidText.isBlank(groupId)
-      ? nil : GroupLeaveBody(groupId: groupId, erase: body["erase"] == .bool(true))
+      ? nil
+      : GroupLeaveBody(
+        groupId: groupId, erase: body["erase"] == .bool(true), admin: successor(body["admin"]))
+  }
+
+  private static func successor(_ value: JSONValue?) -> String? {
+    guard case .string(let did)? = value, !AndroidText.isBlank(did),
+      did.utf16.count <= PeerDID.maxCharacters
+    else { return nil }
+    return did
   }
 }
 

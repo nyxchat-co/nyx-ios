@@ -8,8 +8,15 @@ public protocol GroupCatchUpSchedule: Sendable {
   /// then each new one.
   func due() async throws -> AsyncStream<Int64>
 
+  /// A frame that waits until `at` was queued by somebody else: `due` brings that time too.
+  func wakeAt(_ at: Int64)
+
   /// Whether this device itself is back from an absence in which it may have missed frames.
   func isJustBack() -> Bool
+}
+
+extension GroupCatchUpSchedule {
+  public func wakeAt(_ at: Int64) {}
 }
 
 /// Replays the group control frames queued in the database: nyx-android's
@@ -19,7 +26,8 @@ public protocol GroupCatchUpSchedule: Sendable {
 /// then our own `group-leave` (E4.1a). Last, it deletes the Navia keys of the group DIDs whose
 /// membership ended and from which nothing is owed any more.
 ///
-/// Runs when the socket comes back authenticated, next to the message outbox. It walks the groups
+/// Runs when the socket comes back authenticated, next to the message outbox. It finishes the
+/// leaves that were cut off and looks again for the admins that left, and then walks the groups
 /// with a queued roster oldest queue first, each replay sending the group's current roster to every
 /// member still waiting for it, then the groups with an invite answer still owed, each replay
 /// answering every inviter still waiting, then the groups with a removal still owed, each replay
@@ -188,9 +196,14 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   public func sweepWhenDue() async throws {
     guard let catchUps else { return }
     do {
-      for await dueAt in try await catchUps.due() {
-        try await Task.sleep(for: .milliseconds(max(0, dueAt - clock.currentTimeMillis + 1)))
-        _ = try await sweepLock.withLock { try await sweepOrNothing() }
+      try await withThrowingDiscardingTaskGroup { group in
+        for await dueAt in try await catchUps.due() {
+          // Each waits by itself: a leave held for minutes does not hold back what is due in seconds
+          group.addTask { [self] in
+            try await Task.sleep(for: .milliseconds(max(0, dueAt - clock.currentTimeMillis + 1)))
+            _ = try await sweepLock.withLock { try await self.sweepOrNothing() }
+          }
+        }
       }
     } catch let cancellation as CancellationError {
       throw cancellation
@@ -201,6 +214,8 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
 
   private func sweep() async throws -> Summary {
     await groupRepository.finishLeaves(from: nil)
+    try Task.checkCancellation()
+    await groupRepository.settleAdmins()
     try Task.checkCancellation()
     await groupRepository.sendQueuedInvites(from: nil)
     try Task.checkCancellation()
@@ -325,6 +340,14 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
         // The connection changed under the sweep; that says nothing about this group.
         restoreBudget(queue, key, spent: spent)
         throw CancellationError()
+      }
+
+      // All that is left waits for its time, which `sweepWhenDue` comes back for: that is no failed
+      // attempt
+      if let outcome, outcome.held > 0, outcome.queued == outcome.held {
+        restoreBudget(queue, key, spent: spent)
+        tally.attempted -= 1
+        continue
       }
 
       if outcome?.isComplete == true {

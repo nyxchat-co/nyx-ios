@@ -168,6 +168,46 @@ extension ChatViewModelTests {
     #expect(toasts.elements == [.groupLeaveFailed])
   }
 
+  @Test("the admin's leave names the member picked, the longest standing one until then")
+  func leaveAsAdmin() async {
+    fixture.stubGroupAdmin(
+      GroupAdmin(isUs: true, successors: [ChatFixture.peerGroupDid], unable: ["did:key:zOld"]))
+    fixture.groupRepository.stub {
+      $0.leaveGroup = { _ in .success(GroupFanOutResult(sent: 1, queued: 0)) }
+    }
+    let vm = await fixture.groupViewModel()
+
+    vm.onLeaveGroupClicked()
+    #expect(vm.state.leaveAsAdmin?.choice?.chosen == ChatFixture.peerGroupDid)
+    #expect(vm.state.leaveAsAdmin?.choice?.someNotListed == true)
+    vm.onLeaveGroupConfirmed()
+    #expect(await advanceUntilIdle(vm))
+
+    #expect(
+      fixture.groupRepository.calls.contains(
+        .handGroupTo(groupId: conversationId, successor: ChatFixture.peerGroupDid)))
+  }
+
+  @Test(
+    "the admin on a linked device leaves nothing, and a group without an admin offers a new one")
+  func linkedAdminAndNoAdmin() async {
+    fixture.stubGroupAdmin(
+      GroupAdmin(isUs: true, successors: [ChatFixture.peerGroupDid], onMainDevice: false))
+    let linked = await fixture.groupViewModel()
+    linked.onLeaveGroupClicked()
+    linked.onLeaveGroupConfirmed()
+    #expect(await advanceUntilIdle(linked))
+    #expect(!linked.state.showLeaveGroupConfirmation)
+    #expect(!leaveCalled())
+    #expect(linked.onNewGroupWithSameMembers() == nil)
+
+    fixture.stubGroupAdmin(GroupAdmin(isGone: true))
+    let orphaned = await fixture.groupViewModel()
+    orphaned.onHeaderClicked()
+    #expect(orphaned.onNewGroupWithSameMembers() == ChatFixture.groupConversation().name)
+    #expect(!orphaned.state.showMembersSheet)
+  }
+
   @Test("leaving is not offered outside an active group")
   func leaveNotOffered() async {
     // Given a direct chat, and a group we left

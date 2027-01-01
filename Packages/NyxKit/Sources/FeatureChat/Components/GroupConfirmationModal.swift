@@ -1,4 +1,5 @@
 import NyxDesignSystem
+import NyxDomain
 import NyxL10n
 import SwiftUI
 
@@ -6,23 +7,26 @@ import SwiftUI
 public struct GroupConfirmationTexts: Hashable {
   public var title: String
   public var body: String
-  public var cancel: String
+  /// Nil where there is one answer.
+  public var cancel: String?
   public var confirm: String
 
-  public init(title: String, body: String, cancel: String, confirm: String) {
+  public init(title: String, body: String, cancel: String?, confirm: String) {
     self.title = title
     self.body = body
     self.cancel = cancel
     self.confirm = confirm
   }
 
-  /// `LeaveGroupConfirmationContent`: "Leave this group?", Cancel and Leave.
-  static func leaveGroup(isCreator: Bool) -> GroupConfirmationTexts {
-    GroupConfirmationTexts(
+  /// `LeaveGroupConfirmationContent`: "Leave this group?", Cancel and Leave. The admin on a linked
+  /// device is told to leave on the main one, and offered nothing but closing.
+  static func leaveGroup(asAdmin: LeaveAsAdmin?) -> GroupConfirmationTexts {
+    let onMainDevice = asAdmin == .onMainDevice
+    return GroupConfirmationTexts(
       title: L10n.string(.groupLeaveConfirmTitle),
-      body: L10n.string(isCreator ? .groupLeaveConfirmBodyCreator : .groupLeaveConfirmBody),
-      cancel: L10n.string(.groupLeaveConfirmCancel), confirm: L10n.string(.groupLeaveConfirmConfirm)
-    )
+      body: L10n.string(onMainDevice ? .groupLeaveOnMain : .groupLeaveConfirmBody),
+      cancel: onMainDevice ? nil : L10n.string(.groupLeaveConfirmCancel),
+      confirm: L10n.string(onMainDevice ? .buttonClose : .groupLeaveConfirmConfirm))
   }
 
   /// "Show your IP address?", Cancel and Call anyway: the call's media leaves Tor, for this call only.
@@ -48,11 +52,17 @@ public struct GroupConfirmationTexts: Hashable {
       confirm: L10n.string(.chatMenuBlock))
   }
 
-  /// `RemoveGroupMemberConfirmationContent`: "Remove <name>?", Cancel and Remove.
-  static func removeMember(_ memberName: String) -> GroupConfirmationTexts {
-    GroupConfirmationTexts(
+  /// `RemoveGroupMemberConfirmationContent`: "Remove <name>?", Cancel and Remove. With
+  /// `missesSomeone`, an admin who was handed the group is told that a member on an old version may
+  /// not learn of the removal.
+  static func removeMember(_ memberName: String, missesSomeone: Bool = false)
+    -> GroupConfirmationTexts
+  {
+    let body = L10n.string(.groupRemoveConfirmBody)
+    return GroupConfirmationTexts(
       title: L10n.string(.groupRemoveConfirmTitle, memberName),
-      body: L10n.string(.groupRemoveConfirmBody),
+      body: missesSomeone
+        ? "\(body)\n\n\(L10n.string(.groupRemoveConfirmOldMembers))" : body,
       cancel: L10n.string(.groupRemoveConfirmCancel),
       confirm: L10n.string(.groupRemoveConfirmConfirm))
   }
@@ -71,15 +81,21 @@ public struct GroupConfirmationModal: View {
   static let secondaryAlpha: Float = 0.75
 
   let texts: GroupConfirmationTexts
+  /// Who takes over, asked of a group's admin under the text.
+  let successors: SuccessorChoice?
+  let onSuccessorChosen: (String) -> Void
   let onConfirm: () -> Void
   let onDismiss: () -> Void
 
   @Environment(\.nyxTheme) private var theme
 
   public init(
-    texts: GroupConfirmationTexts, onConfirm: @escaping () -> Void,
+    texts: GroupConfirmationTexts, successors: SuccessorChoice? = nil,
+    onSuccessorChosen: @escaping (String) -> Void = { _ in }, onConfirm: @escaping () -> Void,
     onDismiss: @escaping () -> Void
   ) {
+    self.successors = successors
+    self.onSuccessorChosen = onSuccessorChosen
     self.texts = texts
     self.onConfirm = onConfirm
     self.onDismiss = onDismiss
@@ -92,6 +108,10 @@ public struct GroupConfirmationModal: View {
           Text(texts.body)
             .nyxTextStyle(NyxTypography.bodyMedium)
             .foregroundStyle(theme.colorScheme.onSurface.copy(alpha: Self.secondaryAlpha))
+        }
+
+        if let successors {
+          SuccessorChooser(choice: successors, onChoose: onSuccessorChosen)
         }
 
         ModalButtons(

@@ -170,6 +170,49 @@ struct DeleteConversationUseCaseTests {
     #expect(deletes == [.deleteConversation("group-1")])
   }
 
+  @Test(
+    "a group we administer goes to the member picked, or to the longest standing one who can",
+    arguments: [
+      (nil, true, true, "did:a"), ("did:b", true, true, "did:b"), (nil, false, true, nil),
+      (nil, true, false, nil),
+    ] as [(String?, Bool, Bool, String?)], [false, true])
+  func handsTheGroupOn(
+    _ row: (chosen: String?, isUs: Bool, onMainDevice: Bool, heir: String?), forEveryone: Bool
+  ) async throws {
+    givenConversation(.group, .active)
+    givenLeave(.success(GroupFanOutResult(sent: 2, queued: 0)))
+    let admin = GroupAdmin(
+      isUs: row.isUs, successors: ["did:a", "did:b"], onMainDevice: row.onMainDevice)
+    groupRepository.stub { stubs in stubs.observeGroupAdmin = { _ in TestStreams.of(admin) } }
+
+    let result = try await useCase(
+      DeleteConversationUseCase.Params(
+        conversationId: "c-1", forEveryone: forEveryone, successor: row.chosen))
+
+    #expect(result == .success)
+    let left: FakeGroupRepository.Call =
+      if let heir = row.heir {
+        .handGroupTo(groupId: "c-1", successor: heir)
+      } else if forEveryone {
+        .leaveGroupErasing(groupId: "c-1")
+      } else {
+        .leaveGroup(groupId: "c-1")
+      }
+    #expect(groupRepository.calls.contains(left))
+  }
+
+  @Test(
+    "a linked device leaves a group it administers to the main device", arguments: [false, true])
+  func adminOnMainDevice(forEveryone: Bool) async throws {
+    givenConversation(.group, .active)
+    givenLeave(.error(GroupFailure.adminOnMainDevice.appError))
+
+    let result = try await useCase("c-1", forEveryone: forEveryone)
+
+    #expect(result == .adminOnMainDevice)
+    #expect(deletes.isEmpty)
+  }
+
   @Test("should keep an active group, history included, when it cannot be left")
   func keepsGroupWhenLeaveFails() async throws {
     // The leave fails before anything committed: the group is still ours and ACTIVE.

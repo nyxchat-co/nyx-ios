@@ -15,12 +15,15 @@ public struct LinkedRootMove: LinkedRootMover {
   private let groupMembers: GroupMemberStore
   private let transaction: any DatabaseTransactionRunner
   private let rosterLock: AsyncLock
+  /// Looks again for a group's admin: a leave may have named the DID we have just moved to.
+  private let settleAdmin: @Sendable (_ groupId: String) async -> Void
   private let clock: any NyxClock
 
   public init(
     store: DeviceStore, conversations: ConversationStore, messages: MessageStore,
     groupMembers: GroupMemberStore, transaction: any DatabaseTransactionRunner,
-    rosterLock: AsyncLock, clock: any NyxClock = SystemClock()
+    rosterLock: AsyncLock, settleAdmin: @escaping @Sendable (String) async -> Void,
+    clock: any NyxClock = SystemClock()
   ) {
     self.store = store
     self.conversations = conversations
@@ -28,23 +31,29 @@ public struct LinkedRootMove: LinkedRootMover {
     self.groupMembers = groupMembers
     self.transaction = transaction
     self.rosterLock = rosterLock
+    self.settleAdmin = settleAdmin
     self.clock = clock
   }
 
   /// Moves the root `old` to `new` on this device.
   public func move(old: String, new: String) async throws {
-    try await rosterLock.withLock {
-      try await transaction {
+    let groups = try await rosterLock.withLock {
+      try await transaction { () async throws -> [String] in
         try await store.moveRoot(from: old, to: new)
         for record in try await conversations.findAnyConversationCandidates(old)
         where record.type == ConversationType.direct.rawValue {
           try await moveDirect(record, from: old, to: new)
         }
+        var groups: [String] = []
         for row in try await groupMembers.findAllRowsByGroupDid(old) where row.isSelf {
           try await moveGroup(row.groupId, from: old, to: new)
+          groups.append(row.groupId)
         }
+        return groups
       }
     }
+    // Outside the lock, which it takes itself
+    for groupId in groups { await settleAdmin(groupId) }
   }
 
   private func moveDirect(_ record: ConversationRecord, from old: String, to new: String)

@@ -122,6 +122,28 @@ struct RatchetSealerTests {
     #expect(!resend.body.contains("1700000000000"), "the time stays inside the ciphertext")
   }
 
+  @Test("only a copy to whom we record as a group's admin says so")
+  func onlyTheAdminIsTold() async throws {
+    let (alice, bob) = try peers()
+    let bundle = try await bob.service.mintBundle(ourDid: bob.did)
+    _ = try await alice.service.startOutbound(ourDid: alice.did, peerDid: bob.did, bundle: bundle)
+    let sealer = sealer(for: alice)
+    func send(_ id: String) async throws {
+      let outer = try await sealer.seal(
+        RatchetOutbound(id: id, type: RatchetPeer.chatType, body: "a"), from: alice.did,
+        to: bob.did)
+      _ = try await bob.receive(
+        try #require(RatchetWire.ct(ofOuterBody: outer.body)), from: alice)
+    }
+
+    try await send("m-1")
+    #expect(bob.directory.told.isEmpty)
+    alice.directory.admin(alice.did, bob.did)
+    try await send("m-2")
+
+    #expect(bob.directory.told == ["adm \(bob.did) \(alice.did)"])
+  }
+
   @Test("nothing is sealed for a pair held since a call, and no session is asked for")
   func heldPair() async throws {
     let (alice, bob) = try peers()

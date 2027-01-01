@@ -111,14 +111,14 @@ extension GroupRepositoryImplRemoveTests {
     #expect(try await recordRemoved(Self.carolGroupDID, Self.bobGroupDID) == .pendingCreator)
     #expect(try await leftAt(Self.bobGroupDID) == nil)
 
-    // And once Bob's roster names Bob as the creator, Carol's removal is discarded
+    // And once Bob's roster names Bob as the creator, Carol's removal still removes nobody
     try await harness.handle(
       roster(
         from: Self.bobGroupDID, ("Bobo", Self.bobGroupDID), ("Caty", Self.carolGroupDID),
         ("Alice", Self.ourGroupDID), admin: Self.bobGroupDID))
     #expect(try await harness.members.getAdminDid(groupId: Self.groupID) == Self.bobGroupDID)
     #expect(try await leftAt(Self.bobGroupDID) == nil)
-    #expect(try await kept().isEmpty)
+    #expect(try await kept() == [[Self.carolGroupDID, Self.bobGroupDID]])
   }
 
   @Test("should mark the creator in the roster we send")
@@ -191,8 +191,8 @@ extension GroupRepositoryImplRemoveTests {
     #expect(try await kept().isEmpty)
   }
 
-  @Test("should discard a kept removal from somebody the roster does not name as the creator")
-  func discardsAKeptRemovalFromANonCreator() async throws {
+  @Test("should apply no kept removal from somebody the roster does not name as the creator")
+  func appliesNoKeptRemovalFromANonCreator() async throws {
     // Given Dave's removal of Carol arrived while nobody had named the creator
     try await givenGroup(creator: nil)
     #expect(try await recordRemoved(Self.daveGroupDID, Self.carolGroupDID) == .pendingCreator)
@@ -203,10 +203,9 @@ extension GroupRepositoryImplRemoveTests {
         from: Self.bobGroupDID, ("Bobo", Self.bobGroupDID), ("Caty", Self.carolGroupDID),
         ("Alice", Self.ourGroupDID), ("Dave", Self.daveGroupDID), admin: Self.bobGroupDID))
 
-    // Then Carol stays, and the kept removal is gone for good
+    // Then Carol stays, and the removal waits: Dave may yet be named as the next admin
     #expect(try await leftAt(Self.carolGroupDID) == nil)
-    #expect(try await kept().isEmpty)
-    #expect(try await recordRemoved(Self.daveGroupDID, Self.carolGroupDID) == .notCreator)
+    #expect(try await kept() == [[Self.daveGroupDID, Self.carolGroupDID]])
   }
 
   @Test("should keep nothing a sender could never send as the creator")

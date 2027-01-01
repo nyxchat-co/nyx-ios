@@ -723,6 +723,12 @@ public final class RatchetService: RatchetReceiving, Sendable {
       != nil
   }
 
+  /// Whether our `ourDid` records `peerDid` as its group's admin; false for a DID that is no group
+  /// DID of ours.
+  public func recordsAsAdmin(ourDid: String, peerDid: String) async throws -> Bool {
+    try await directory.recordsAsAdmin(ourDid: ourDid, peerDid: peerDid)
+  }
+
   /// The linked devices `root`'s list names, oldest first.
   public func listedDevices(of root: String) async throws -> [String] {
     guard let deviceStore else { return [] }
@@ -758,9 +764,14 @@ public final class RatchetService: RatchetReceiving, Sendable {
     } catch let error as RatchetCryptoError {
       return (failureOf(error.failure, frame: frame, sessions: sessions), nil)
     }
+    let parsed = RatchetWire.parseInner(opened.plaintext)
+    // The mark first: what the sender's return owes them depends on it
+    if parsed?.adm == true {
+      try await directory.namesUsAdmin(ourDid: frame.ourDid, peerDid: frame.peerDid)
+    }
     try await noteReturn(ourDid: frame.ourDid, peerDid: frame.peerDid, sessions: sessions)
 
-    guard let inner = RatchetWire.parseInner(opened.plaintext) else {
+    guard let inner = parsed else {
       log.warning("Inner message refused: not a valid message")
       return (.failed(.malformed, askReset: false), opened.made)
     }

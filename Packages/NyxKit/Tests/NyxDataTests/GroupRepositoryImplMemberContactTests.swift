@@ -29,7 +29,8 @@ struct GroupRepositoryImplMemberContactTests {
       try await members() == [
         Self.linked: GroupMember(
           name: "Name", groupDid: Self.linked, picture: .avatar(of: Self.chatId, rev: 5),
-          nickname: "Mum", avatarSeed: Self.chatId),
+          nickname: "Mum", avatarSeed: Self.chatId,
+          chatId: Self.chatId),
         Self.unlinked: GroupMember(name: "Name", groupDid: Self.unlinked),
       ])
     #expect(try await harness.repository.getMemberNicknames() == [Self.linked: "Mum"])

@@ -96,6 +96,10 @@ struct AlsoDeleteTick: Equatable {
 /// ticked. `message` and `confirmLabel` replace the type's message and the Delete label, and
 /// `secondaryLabel` puts a second, quieter action under the buttons.
 ///
+/// With `successors`, for the chat of a group we are the admin of, it asks who takes over, as leaving
+/// does. `passesAdminOn` says, for several conversations at once, that such groups go to somebody
+/// else.
+///
 /// Delete calls `onDeleteConfirmed`, then `onDismiss`. Cancel, a tap on the dimmed screen and
 /// VoiceOver's escape gesture (Android's back press) call `onDismiss`.
 ///
@@ -113,6 +117,9 @@ public struct DeleteConfirmationModal: View {
   let alsoDelete: AlsoDeleteChoice?
   let secondaryLabel: String?
   let onSecondary: () -> Void
+  let successors: SuccessorChoice?
+  let onSuccessorChosen: (String) -> Void
+  let passesAdminOn: Bool
   let onDeleteConfirmed: (_ alsoOnOtherSide: Bool) -> Void
   let onDismiss: () -> Void
 
@@ -130,6 +137,9 @@ public struct DeleteConfirmationModal: View {
     alsoDelete: AlsoDeleteChoice? = nil,
     secondaryLabel: String? = nil,
     onSecondary: @escaping () -> Void = {},
+    successors: SuccessorChoice? = nil,
+    onSuccessorChosen: @escaping (String) -> Void = { _ in },
+    passesAdminOn: Bool = false,
     onDeleteConfirmed: @escaping (_ alsoOnOtherSide: Bool) -> Void,
     onDismiss: @escaping () -> Void
   ) {
@@ -142,15 +152,21 @@ public struct DeleteConfirmationModal: View {
     self.alsoDelete = alsoDelete
     self.secondaryLabel = secondaryLabel
     self.onSecondary = onSecondary
+    self.successors = successors
+    self.onSuccessorChosen = onSuccessorChosen
+    self.passesAdminOn = passesAdminOn
     self.onDeleteConfirmed = onDeleteConfirmed
     self.onDismiss = onDismiss
   }
 
-  /// The message shown: the caller's, or the type's, with the count in the selection's.
+  /// The message shown: the caller's, or the type's, with the count in the selection's, and under
+  /// it what becomes of the groups we are the admin of.
   var message: String {
-    if let messageOverride { return messageOverride }
-    return itemType == .selection
-      ? L10n.string(itemType.messageKey, count) : L10n.string(itemType.messageKey)
+    let question =
+      messageOverride
+      ?? (itemType == .selection
+        ? L10n.string(itemType.messageKey, count) : L10n.string(itemType.messageKey))
+    return passesAdminOn ? "\(question)\n\n\(L10n.string(.groupAdminAutomatic))" : question
   }
 
   public var body: some View {
@@ -190,6 +206,9 @@ public struct DeleteConfirmationModal: View {
               .foregroundStyle(theme.colors.content)
               .multilineTextAlignment(.center)
               .frame(maxWidth: .infinity)
+          }
+          if let successors {
+            SuccessorChooser(choice: successors, alignment: .center, onChoose: onSuccessorChosen)
           }
           if let alsoDelete {
             AlsoDeleteRow(choice: alsoDelete, checked: $also.checked)

@@ -84,7 +84,7 @@ extension AppShell {
           groupRepository: groups, flushControlOutbox: session.flushControlOutboxUseCase),
         removeGroupMemberUseCase: RemoveGroupMemberUseCase(groupRepository: groups),
         renameGroupUseCase: session.renameGroupUseCase,
-        observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase(groupRepository: groups),
+        observeGroupAdminUseCase: ObserveGroupAdminUseCase(groupRepository: groups),
         getGroupsWeWereRemovedFromUseCase: GetGroupsWeWereRemovedFromUseCase(
           groupRepository: groups),
         sendAttachmentsUseCase: sendAttachments(session),
@@ -523,10 +523,27 @@ extension AppShell {
     screen(entry) { AVQrCodeCamera() }
   }
 
-  func groupMembersViewModel(_ entry: BackStackEntry, groupId: String) -> GroupMembersViewModel? {
+  /// Opens the dialog that names a new group, named `name` to start with; its member picker then
+  /// starts with our contacts among the members of `sameMembersAs`. A new group needs a subscription
+  /// while the mediator enforces payment.
+  func createGroup(name: String = "", sameMembersAs: String? = nil) {
+    Task {
+      await PaywallGate(subscription: container.subscription).pass(
+        proceed: {
+          globalModalManager.showCreateGroupModal(name: name, sameMembersAs: sameMembersAs)
+        },
+        paywall: { container.openPaywall(.group) })
+    }
+  }
+
+  func groupMembersViewModel(
+    _ entry: BackStackEntry, groupId: String, sameMembersAs: String? = nil
+  ) -> GroupMembersViewModel? {
     sessionScreen(entry) { session in
       GroupMembersViewModel(
         groupId: groupId,
+        sameMembersAs: sameMembersAs,
+        getGroupMembersUseCase: GetGroupMembersUseCase(groupRepository: session.groupRepository),
         getConversationsUseCase: GetConversationsUseCase(
           messageRepository: session.messageRepository),
         getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase(

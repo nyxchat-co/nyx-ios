@@ -1,3 +1,6 @@
+import Foundation
+import NyxFixtures
+import NyxFoundation
 import Testing
 
 @testable import NyxProtocol
@@ -394,6 +397,21 @@ struct GroupBodiesTests {
     ])
     body["invitee"] = invitee.map(JSONValue.string)
     return .object(body)
+  }
+
+  @Test(
+    "a leave that names nobody is the shared vector, and a phone has the shared window to name one")
+  func leaveNamingNobody() throws {
+    let data = try Fixtures.data("group_handover_fixture.json")
+    let fixture = try JSONObject(parsing: String(decoding: data, as: UTF8.self))
+    let body = try #require(fixture.optJSONObject("group_leave_plain")?["body"])
+
+    let leave = try #require(GroupLeaveBody.decode(body))
+
+    #expect(leave.admin == nil)
+    #expect(
+      fixture.optLong("successor_window_ms")
+        == AppConstants.Group.keptSessionMaxAge.wholeMilliseconds)
   }
 
   private func groupLeaveBody(groupId: String = GroupBodiesTests.groupId) -> JSONValue {

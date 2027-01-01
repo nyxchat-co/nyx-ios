@@ -71,13 +71,13 @@ struct RetryPendingGroupFramesUseCaseTests {
     #expect(Self.replays(in: groupRepository.calls) == ["roster:\(Self.oldestGroup)"])
   }
 
-  @Test("finishes a leave the app died in before anything is read or replayed")
+  @Test("finishes a leave the app died in, then looks for the admins, before anything is replayed")
   func finishesLeavesFirst() async throws {
     groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
 
     _ = try await useCase()
 
-    #expect(groupRepository.calls.first == .finishLeaves)
+    #expect(Array(groupRepository.calls.prefix(2)) == [.finishLeaves, .settleAdmins])
     #expect(replayCalls == ["roster:\(Self.oldestGroup)"])
   }
 
@@ -108,20 +108,45 @@ struct RetryPendingGroupFramesUseCaseTests {
     #expect(reads.withLock { $0 } == 2)
   }
 
+  @Test("sweeps what is due in a moment without waiting for what is held for longer")
+  func aHeldFrameHoldsNothingBack() async throws {
+    groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
+    let sweeps = sweeping(at: Self.now + 600_000, Self.now + 1)
+
+    let waiting = Task { try await sweeps.sweepWhenDue() }
+
+    #expect(await waitUntil { replayed == [Self.oldestGroup] })
+    waiting.cancel()
+    await #expect(throws: CancellationError.self) { try await waiting.value }
+  }
+
+  @Test("charges nothing for a leave that only waits for its time")
+  func aHeldLeaveCostsNoAttempt() async throws {
+    groupRepository.stub { stubs in
+      stubs.getGroupsWithPendingLeave = { [Self.oldestGroup] }
+      stubs.resendPendingLeave = { _ in .success(GroupFanOutResult(sent: 0, queued: 2, held: 2)) }
+    }
+
+    let summaries = try await sweeps(Self.maxAttempts + 1)
+
+    #expect(summaries.last == Self.nothingToDo)
+    #expect(count("leave:") == Self.maxAttempts + 1)
+  }
+
   private struct Schedule: GroupCatchUpSchedule {
-    let dueAt: Int64
+    let dueAt: [Int64]
 
     func due() -> AsyncStream<Int64> {
-      AsyncStream {
-        $0.yield(dueAt)
-        $0.finish()
+      AsyncStream { stream in
+        for at in dueAt { stream.yield(at) }
+        stream.finish()
       }
     }
 
     func isJustBack() -> Bool { false }
   }
 
-  private func sweeping(at dueAt: Int64) -> RetryPendingGroupFramesUseCase {
+  private func sweeping(at dueAt: Int64...) -> RetryPendingGroupFramesUseCase {
     RetryPendingGroupFramesUseCase(
       groupRepository: groupRepository, webSocketRepository: webSocketRepository,
       catchUps: Schedule(dueAt: dueAt), clock: ManualClock(wallMillis: Self.now),

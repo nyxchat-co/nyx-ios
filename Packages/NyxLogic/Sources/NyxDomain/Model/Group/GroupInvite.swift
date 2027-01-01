@@ -201,10 +201,12 @@ public struct GroupMember: Sendable, Hashable, CustomStringConvertible,
   /// one, else the first DID the group knew them by (a member who moved keeps it). It stays on
   /// this phone and is never logged. Without a lookup it is the group DID.
   public var avatarSeed: String
+  /// Our direct chat with the member, nil when we have none. It stays on this phone.
+  public var chatId: String?
 
   public init(
     name: String, groupDid: String, isAdmin: Bool = false, picture: AttachmentImageRef? = nil,
-    nickname: String? = nil, avatarSeed: String? = nil
+    nickname: String? = nil, avatarSeed: String? = nil, chatId: String? = nil
   ) {
     self.name = name
     self.groupDid = groupDid
@@ -212,6 +214,7 @@ public struct GroupMember: Sendable, Hashable, CustomStringConvertible,
     self.picture = picture
     self.nickname = nickname
     self.avatarSeed = avatarSeed ?? groupDid
+    self.chatId = chatId
   }
 
   public var description: String { "GroupMember(isAdmin=\(isAdmin))" }

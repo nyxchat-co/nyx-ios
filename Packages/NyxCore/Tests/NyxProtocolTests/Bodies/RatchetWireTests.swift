@@ -159,6 +159,29 @@ struct RatchetWireTests {
 
   // MARK: - RatchetWire
 
+  @Test("the inner message that says adm is the shared vector, and only a JSON true counts")
+  func innerAdm() throws {
+    let data = try Fixtures.data("group_handover_fixture.json")
+    let vector = try #require(
+      try JSONObject(parsing: String(decoding: data, as: UTF8.self)).optJSONObject("inner_adm"))
+    let type = vector.optString("type")
+    let id = vector.optString("id")
+    let body = vector.optString("body")
+    let createdTime = vector.optLong("created_time")
+
+    let ours = RatchetWire.innerBytes(
+      id: id, type: type, body: body, createdTime: createdTime, adm: true)
+    let plain = RatchetWire.innerBytes(id: id, type: type, body: body, createdTime: createdTime)
+
+    #expect(try JSONObject(parsing: String(decoding: ours, as: UTF8.self)) == vector)
+    #expect(RatchetWire.parseInner(ours)?.adm == true)
+    #expect(!String(decoding: plain, as: UTF8.self).contains("adm"))
+    #expect(RatchetWire.parseInner(plain)?.adm == false)
+    let text = String(decoding: ours, as: UTF8.self)
+    let worded = text.replacingOccurrences(of: #""adm":true"#, with: #""adm":"true""#)
+    #expect(RatchetWire.parseInner(Data(worded.utf8))?.adm == false)
+  }
+
   @Test(
     "the outer body is {v: 1, ct} with the ciphertext as padded base64, its slash escaped as org.json writes it"
   )

@@ -106,11 +106,14 @@ struct GroupMembersContent: View {
     VStack(alignment: .leading, spacing: 0) {
       PickerHeader(onBackClick: onBackClick)
 
-      Text(L10n.string(.groupMembersPickerSubtitle))
-        .nyxTextStyle(NyxTypography.bodyMedium)
-        .foregroundStyle(theme.colorScheme.onBackground.copy(alpha: 0.6))
-        .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-        .padding(.vertical, NyxDimensions.spacingSmall)
+      Text(
+        L10n.string(
+          state.contactsOnly ? .groupMembersPickerContactsOnly : .groupMembersPickerSubtitle)
+      )
+      .nyxTextStyle(NyxTypography.bodyMedium)
+      .foregroundStyle(theme.colorScheme.onBackground.copy(alpha: 0.6))
+      .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
+      .padding(.vertical, NyxDimensions.spacingSmall)
 
       MemberSearchField(query: state.searchQuery, onQueryChange: onSearchQueryChange)
 

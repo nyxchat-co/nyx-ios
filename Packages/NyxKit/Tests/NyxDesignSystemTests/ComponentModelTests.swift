@@ -37,6 +37,16 @@ struct ComponentModelTests {
     #expect(modal.message == L10n.string(.deleteConfirmationChat))
   }
 
+  @Test("with a group we administer among them, the dialog says who takes it over")
+  func deletePassesAdminOn() {
+    let modal = DeleteConfirmationModal(
+      isVisible: true, itemType: .selection, count: 3, passesAdminOn: true,
+      onDeleteConfirmed: { _ in }, onDismiss: {})
+
+    #expect(modal.message.hasPrefix(L10n.string(.deleteConfirmationSelection, 3)))
+    #expect(modal.message.hasSuffix(L10n.string(.groupAdminAutomatic)))
+  }
+
   @Test("the also-delete choice is worded per type, and a note to self has none")
   func alsoDeleteChoicePerType() {
     #expect(
