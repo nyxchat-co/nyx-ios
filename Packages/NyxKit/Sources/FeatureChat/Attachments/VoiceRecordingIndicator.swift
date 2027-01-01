@@ -59,7 +59,9 @@ struct VoiceRecordingIndicator: View {
         }
         VStack(alignment: .trailing, spacing: 0) {
           line
-          slideCue.fixedSize(horizontal: false, vertical: true)
+          // At the largest sizes a long language needs two lines, and smaller letters to break
+          // between its words
+          slideCue.lineLimit(2).minimumScaleFactor(0.5).fixedSize(horizontal: false, vertical: true)
         }
       }
     } else {
@@ -107,7 +109,7 @@ struct VoiceRecordingIndicator: View {
     }
   }
 
-  /// At the end edge, whole: it neither shrinks nor is cut.
+  /// At the end edge.
   private var slideCue: some View {
     let supporting = theme.colorScheme.onBackground.copy(alpha: AttachmentDefaults.supportingAlpha)
     return HStack(spacing: 0) {
