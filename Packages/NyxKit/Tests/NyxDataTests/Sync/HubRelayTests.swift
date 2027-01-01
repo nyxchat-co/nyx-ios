@@ -121,7 +121,7 @@ struct HubRelayTests {
           await whileDecoding()
           return $0.last == 0 ? nil : $0 + Data([7])
         },
-        takeAvatar: { try await account.takeAvatar($0, rev: $1, over: $2) }),
+        takeAvatar: { try await account.takeAvatar($0, rev: $1) }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -306,16 +306,21 @@ struct HubRelayTests {
 
   @Test(
     "a picture saved here while an older one is decoded stays, and the older one goes no further",
-    arguments: [false, true])
-  func savedWhileDecoding(own: Bool) async throws {
+    arguments: ["contact", "own", "removed"])
+  func savedWhileDecoding(kind: String) async throws {
+    let own = kind == "own"
+    let store = store
     let conversations = db.conversations
     let account = db.account
-    let ours = Data([9])
+    // Saved and removed again leaves nothing behind but the revision the removal was numbered with
+    let ours: Data? = kind == "removed" ? nil : Data([9])
     try await account.setDisplayName("Me")
     let applier = applier(
       outbox(),
       whileDecoding: {
-        if own {
+        if kind == "removed" {
+          try? await store.putRev(SyncOutbox.pictureKey(Self.chat), 200)
+        } else if own {
           try? await account.setAvatarJpeg(ours, rev: 5)
         } else {
           try? await conversations.setContactPicture(

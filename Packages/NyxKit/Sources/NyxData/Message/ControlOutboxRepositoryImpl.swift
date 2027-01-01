@@ -926,15 +926,12 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   }
 
   /// Writes the picture another device of ours set, nil for none, under `rev` or the newer one
-  /// held, and owes no contact a frame. Only while the picture stored is still `over`: one the
-  /// person set meanwhile stays, and then this answers false.
-  public func takeAvatar(_ jpeg: Data?, rev: Int64, over: Data?) async throws -> Bool {
+  /// held, and owes no contact a frame.
+  public func takeAvatar(_ jpeg: Data?, rev: Int64) async throws {
     try await transaction { [self] in
-      guard try await accountStore.avatarJpeg() == over else { return false }
       let held = Revisions.held(
         try await accountStore.get()?.avatarRev ?? 0, now: clock.currentTimeMillis)
       try await accountStore.setAvatarJpeg(jpeg, rev: max(held, rev))
-      return true
     }
   }
 

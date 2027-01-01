@@ -431,8 +431,8 @@ public final class SessionContainer: Sendable {
             }
           },
           makeAvatar: { AvatarMaker().avatar(of: $0) },
-          takeAvatar: { [unowned self] jpeg, rev, held in
-            try await controlOutboxRepository.takeAvatar(jpeg, rev: rev, over: held)
+          takeAvatar: { [unowned self] jpeg, rev in
+            try await controlOutboxRepository.takeAvatar(jpeg, rev: rev)
           }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }

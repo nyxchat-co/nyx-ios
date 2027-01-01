@@ -23,7 +23,7 @@ public struct SyncEffects: Sendable {
   public var makeAvatar: @Sendable (_ jpeg: Data) async -> Data?
   /// Stores the account's picture another device set (`rev`), nil for none, and owes no contact a
   /// frame.
-  public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64, _ held: Data?) async throws -> Bool
+  public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64) async throws -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
   /// An item that linking owns, from the device `device` that may send it.
@@ -91,7 +91,7 @@ public struct SyncEffects: Sendable {
     passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in },
     takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false },
     makeAvatar: @escaping @Sendable (Data) async -> Data? = { _ in nil },
-    takeAvatar: @escaping @Sendable (Data?, Int64, Data?) async throws -> Bool = { _, _, _ in true }
+    takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in }
   ) {
     self.makeAvatar = makeAvatar
     self.takeAvatar = takeAvatar
@@ -775,21 +775,25 @@ public final class SyncApplier: SyncFramesRepository {
     let key = SyncOutbox.pictureKey(named)
     let now = clock.currentTimeMillis
     guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return }
-    let held = try await store.picture(of: named)?.jpeg
+    let before = try await store.pictureRev(of: named)
     var made: Data?
     if let jpeg {
       guard let anew = await effects.makeAvatar(jpeg) else { return }
       made = anew
     }
-    // Decoding takes long: one saved here meanwhile stays, and has its own way to the others
-    guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return }
-    let stored =
+    // Decoding takes long, so both revisions are read where it is written: a picture saved or
+    // removed here meanwhile is the newer one, and has its own way to the others
+    let stored = try await transaction { [self, made] in
+      guard try await store.wouldRaiseRev(key, to: rev, now: now),
+        try await store.pictureRev(of: named) == before
+      else { return false }
       if let named {
-        try await conversations.setContactPicture(
-          conversationId: named, jpeg: made, over: held, now: now)
+        try await conversations.setContactPicture(conversationId: named, jpeg: made, now: now)
       } else {
-        try await effects.takeAvatar(made, rev, held)
+        try await effects.takeAvatar(made, rev)
       }
+      return true
+    }
     guard stored else { return }
     try await passOn(.picture(conv: named, rev: rev, jpeg: made), from: linked)
     _ = try await store.raiseRev(key, to: rev, now: now)
