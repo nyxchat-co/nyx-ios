@@ -1,6 +1,7 @@
 import NyxCallProtocol
 import NyxDomain
 import NyxL10n
+import NyxTestSupport
 import Testing
 import ViewInspector
 
@@ -94,6 +95,20 @@ struct CallLogButtonsTests {
     let line = try CallsScreen(viewModel: viewModel).inspect().find(text: outcome)
 
     #expect(try line.lineLimit() == 2)
+  }
+
+  @Test("a row of a chat not set up on this linked device cannot be called back")
+  func noCallBackWhileNotSetUp() async {
+    let rows = CallsService.withoutCalls(
+      AsyncStream {
+        $0.yield([Self.row(media: [.audio])])
+        $0.finish()
+      }, in: StubChatSetups(["c"]).observeNotReady())
+
+    var last: [CallLogRow] = []
+    for await next in rows { last = next }
+
+    #expect(last.map(\.isCallable) == [false])
   }
 
   private static func row(media: Set<CallMedia>, isCallable: Bool = true) -> CallLogRow {

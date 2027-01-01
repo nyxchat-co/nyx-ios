@@ -54,6 +54,7 @@ struct MailboxIsolationTests {
 
     func perConversation() async -> Bool { maximum }
     func isIsolated(_ ourDid: String) async -> Bool { maximum && ourDid.hasPrefix("did:mb:") }
+    func isMailbox(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
     func isolatedDid(ofConversation conversationId: String) async throws -> String? {
       maximum ? chats[conversationId] : nil
     }
@@ -82,7 +83,7 @@ struct MailboxIsolationTests {
   ) {
     let sync = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: routes, clock: clock)
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock)
     let control = ControlOutboxRepositoryImpl(
       conversationStore: db.conversations, messageStore: db.messages, outboxStore: rows,
       groupMemberStore: db.groupMembers, accountStore: db.account, chatDeletes: db.chatDeleteOutbox,

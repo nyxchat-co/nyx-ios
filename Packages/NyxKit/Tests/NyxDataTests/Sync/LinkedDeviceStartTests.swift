@@ -29,7 +29,9 @@ struct LinkedDeviceStartTests {
   }
 
   private func sealer(for peer: RatchetPeer) -> RatchetSealer {
-    RatchetSealer(service: { peer.service }, devices: { peer.storage.devices }, clock: clock)
+    RatchetSealer(
+      service: { peer.service }, devices: { peer.storage.devices }, firstWriteHeld: { _ in false },
+      clock: clock)
   }
 
   /// The phone's identity key pinned at Alice, and its bundle parked with her as a spare.
@@ -168,7 +170,8 @@ struct LinkedDeviceStartTests {
       hasSession: { did, peer in peer == "linked-1" || answered.withLock { $0.contains(did) } },
       closeDid: { _ in true },
       linkedDevices: { _ in ["linked-1", "linked-2"] },
-      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      linkPair: .none(), firstWrites: .none(storage), groupMemberStore: storage.groupMembers,
+      messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
@@ -411,7 +414,7 @@ private struct RelayFixture {
     let clock = ManualClock(wallMillis: Self.now)
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: ScriptedControlWire(),
+      contacts: db.contacts, wire: ScriptedControlWire(), draw: { $0.lowerBound },
       routes: LinkedBacklogTests.Routes(maximum: maximum), clock: clock)
     let owed = owed
     let released = released

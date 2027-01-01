@@ -828,7 +828,8 @@ public struct MailboxStore: Sendable {
   /// contact to answer their move onto one and how many wait for it to answer their move back, and
   /// how many are left to move either way whose contact did not follow (those wait no more),
   /// read again as they change. A hidden chat is not counted: "0 of 5" beside a list of 3 would
-  /// show that hidden chats exist. It moves with the rest all the same.
+  /// show that hidden chats exist. It moves with the rest all the same. A linked device moves no chat,
+  /// so it has none to count.
   public func observeProgress() -> AsyncThrowingStream<
     (moved: Int, total: Int, waiting: Int, waitingBack: Int, quiet: Int, quietBack: Int), any Error
   > {
@@ -836,6 +837,11 @@ public struct MailboxStore: Sendable {
     let onMailbox =
       "EXISTS (SELECT 1 FROM mailboxes m WHERE m.conversation = c.id AND m.state = 'active' AND NOT \(Self.leaving))"
     return database.observe { db in
+      if try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE main = 1)")
+        == true
+      {
+        return (moved: 0, total: 0, waiting: 0, waitingBack: 0, quiet: 0, quietBack: 0)
+      }
       let row = try Row.fetchOne(
         db,
         sql: """

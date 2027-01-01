@@ -19,6 +19,7 @@ extension GroupRings.Ports {
     queueSteps: @escaping @Sendable () -> Int? = { 1 },
     muted: Bool = false,
     ourDid: String = "did:peer:2.EzUs",
+    held: Bool = false,
     rootOf: @escaping @Sendable (String) async -> String = { $0 },
     inOneToOneCall: @escaping @Sendable () async -> Bool = { false },
     inGroupCall: @escaping @Sendable () async -> Bool = { false },
@@ -48,7 +49,8 @@ extension GroupRings.Ports {
   ) -> GroupRings.Ports {
     GroupRings.Ports(
       takeRing: takeRing, ringOutcome: ringOutcome, readRing: readRing, call: call,
-      queueSteps: queueSteps, chat: { _ in (muted, 3) }, ourDid: { _ in ourDid }, rootOf: rootOf,
+      queueSteps: queueSteps, chat: { _ in (muted, 3) }, ourDid: { _ in ourDid },
+      firstWriteHeld: { _ in held }, rootOf: rootOf,
       groupName: { _ in "Family" }, inOneToOneCall: inOneToOneCall, inGroupCall: inGroupCall,
       isLocked: isLocked, isSessionOpen: isSessionOpen, report: report, show: show,
       answerSystem: answerSystem, end: end,

@@ -41,7 +41,20 @@ extension SessionContainer {
     single {
       DeviceMinter(
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
-        directory: deviceDirectory, anonymity: app.maximumAnonymity)
+        directory: deviceDirectory, anonymity: app.maximumAnonymity,
+        levelChosen: { [unowned self] in app.mediatorRouteStore.isLevelChosen },
+        pairIsMailbox: { [unowned self] did in
+          (try? await mailboxStore.get(did: did)) != nil
+        })
+    }
+  }
+
+  /// Which chat of this linked device cannot be written in yet.
+  var chatSetups: ChatSetups {
+    single {
+      ChatSetups(
+        store: deviceStore, anonymity: app.maximumAnonymity,
+        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) })
     }
   }
 
@@ -168,7 +181,8 @@ extension SessionContainer {
         rootMover: LinkedRootMove(
           store: deviceStore, conversations: conversationStore, messages: messageStore,
           groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock),
-        marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin)
+        marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin,
+        firstWrites: firstWriteWait)
     }
   }
 
@@ -209,7 +223,7 @@ extension SessionContainer {
           let delete = DeleteConversationUseCase(
             messageRepository: messageRepository, groupRepository: groupRepository,
             whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
-            flush: flushControlOutboxUseCase)
+            flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
         sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
@@ -236,7 +250,7 @@ extension SessionContainer {
           let delete = DeleteConversationUseCase(
             messageRepository: messageRepository, groupRepository: groupRepository,
             whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
-            flush: flushControlOutboxUseCase)
+            flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
         sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))

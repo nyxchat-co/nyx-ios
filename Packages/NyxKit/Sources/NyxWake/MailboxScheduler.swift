@@ -46,13 +46,18 @@ public struct MailboxChance: Sendable {
 ///   week. One that holds something the person did and has not sent yet, or one a hit did not
 ///   bring up, is due at once and goes ahead of the others, one mailbox per gap like them; once
 ///   the sweep has dialled it, it is due by its period again. One whose dial failed is passed over
-///   while another is due.
+///   while another is due;
+/// - one that waits only for a link-up of its own to write first (`awaitingFirstWrite`) is the
+///   sweep's at its turn even while its link is up, pinned or idle: hung up, then dialled, as a
+///   link that stays up brings no link-up.
 ///
 /// Links go up and down through a `MailboxDialer`; time and chance are parameters, so a test runs it
 /// without waiting.
 public actor MailboxScheduler {
   private let dialer: any MailboxDialer
   private let now: @Sendable () -> Int64
+  /// When the session this scheduler runs for opened.
+  private var startedAt: Int64 = 0
   private let sleep: @Sendable (Duration) async throws -> Void
   private let chance: MailboxChance
 
@@ -86,6 +91,7 @@ public actor MailboxScheduler {
   /// Starts the idle check and the sweep.
   public func start() {
     guard tasks.isEmpty else { return }
+    startedAt = now()
     tasks = [
       Task { [self] in
         while !Task.isCancelled {
@@ -149,7 +155,10 @@ public actor MailboxScheduler {
       if let did = await dialer.mailbox(of: key) { owners[key] = did }
     }
     guard !owners.isEmpty else { return [] }
-    let left = await catchUp(Set(owners.values))
+    await dialer.woken(Set(owners.values))
+    let held = await dialer.held()
+    let kept = Set(owners.values).intersection(held)
+    let left = await catchUp(Set(owners.values).subtracting(kept)).union(kept)
     // Not only at the next open session: the sweep owes each of them one turn
     unreached.formUnion(left)
     sweptOwing.subtract(left)
@@ -196,8 +205,11 @@ public actor MailboxScheduler {
   /// Dials the next mailbox of the sweep, or none when none is due. Returns its DID.
   public func sweepOnce() async -> String? {
     guard await dialer.isReady() else { return nil }
-    let boxes = await dialer.mailboxes().map { box in
-      unreached.contains(box.did)
+    let report = await dialer.reportDue(openFor: .milliseconds(now() - startedAt))
+    let held = await dialer.held()
+    let awaiting = await dialer.awaitingFirstWrite()
+    let boxes = await dialer.mailboxes().filter { !held.contains($0.did) }.map { box in
+      unreached.contains(box.did) || box.did == report
         ? MailboxActivity(
           did: box.did, lastConnectedAtMs: box.lastConnectedAtMs,
           lastTrafficAtMs: box.lastTrafficAtMs, owes: true)
@@ -206,15 +218,23 @@ public actor MailboxScheduler {
     sweptOwing.formIntersection(boxes.filter(\.owes).map(\.did))
     guard
       let next = Self.nextSweep(
-        boxes, hot: Set(order), swept: sweptOwing, failed: failed, now: now(), chance: chance)
+        boxes, hot: Set(order), awaiting: awaiting, swept: sweptOwing, failed: failed, now: now(),
+        chance: chance)
     else { return nil }
     if boxes.contains(where: { $0.did == next && $0.owes }) { sweptOwing.insert(next) }
-    return await bringUp(next) ? next : nil
+    // A dial under way brings its own link-up, and the next turn looks again
+    if awaiting.contains(next), dialing[next] == nil {
+      // Also a link this scheduler did not dial: the hang-up comes first, as a link that is up
+      // returns early
+      forget(next)
+      await dialer.hangUp(next)
+    }
+    return await bringUp(next, forSweep: true) ? next : nil
   }
 
   /// Brings `did` up unless its link is up already. The slot in the hot set is taken before the
   /// dial is awaited, so two dials at once cannot both find room, and given back when it fails.
-  private func bringUp(_ did: String) async -> Bool {
+  private func bringUp(_ did: String, forSweep: Bool = false) async -> Bool {
     if lastFrameAt[did] != nil, dialing[did] == nil {
       if await dialer.isUp(did) {
         lastFrameAt[did] = now()
@@ -227,7 +247,7 @@ public actor MailboxScheduler {
     let victim = reserve(did)
     let dial = Task { [dialer] in
       if let victim { await dialer.hangUp(victim) }
-      return await dialer.dial(did)
+      return forSweep ? await dialer.dialForSweep(did) : await dialer.dial(did)
     }
     dialing[did] = dial
     let up = await dial.value
@@ -291,26 +311,31 @@ public actor MailboxScheduler {
   /// last 14 days and not connected for a day, any other not connected for a week, or one that owes
   /// something and that the sweep has not dialled for it yet (`swept`). Such an owing one is picked
   /// first, at random; otherwise the least recently connected come first, picked at random from the
-  /// oldest quarter. One of `failed`, whose last dial failed, is picked only when no other is due.
+  /// oldest quarter. One of `awaiting` is owing at every turn it is named, hot or dialled for it
+  /// before. One of `failed`, whose last dial failed, is picked only when no other is due.
   /// Nil when none is due.
   static func nextSweep(
-    _ mailboxes: [MailboxActivity], hot: Set<String>, swept: Set<String> = [],
-    failed: Set<String> = [], now: Int64, chance: MailboxChance
+    _ mailboxes: [MailboxActivity], hot: Set<String>, awaiting: Set<String> = [],
+    swept: Set<String> = [], failed: Set<String> = [], now: Int64, chance: MailboxChance
   ) -> String? {
     let window = AppConstants.Mailbox.sweepActiveWindow.wholeMilliseconds
     let active = AppConstants.Mailbox.sweepActivePeriod.wholeMilliseconds
     let idle = AppConstants.Mailbox.sweepIdlePeriod.wholeMilliseconds
+    func owesNow(_ box: MailboxActivity) -> Bool {
+      awaiting.contains(box.did) || box.owes && !swept.contains(box.did)
+    }
     let all =
       mailboxes
       .filter { box in
+        if awaiting.contains(box.did) { return true }
         let period = now - box.lastTrafficAtMs <= window ? active : idle
         return !hot.contains(box.did)
-          && (box.owes && !swept.contains(box.did) || now - box.lastConnectedAtMs >= period)
+          && (owesNow(box) || now - box.lastConnectedAtMs >= period)
       }
       .sorted { $0.lastConnectedAtMs < $1.lastConnectedAtMs }
     let others = all.filter { !failed.contains($0.did) }
     let due = others.isEmpty ? all : others
-    let owing = due.filter { $0.owes && !swept.contains($0.did) }
+    let owing = due.filter(owesNow)
     if !owing.isEmpty { return chance.pick(owing)?.did }
     guard !due.isEmpty else { return nil }
     let quarter = max(1, (due.count + 3) / 4)

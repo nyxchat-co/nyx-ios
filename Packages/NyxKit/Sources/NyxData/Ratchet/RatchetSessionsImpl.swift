@@ -22,6 +22,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   private let isMain: @Sendable () async -> Bool
   private let isolated: any IsolatedMailboxes
   private let ownRootNaming: @Sendable (_ did: String) async -> String?
+  private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
+  private let firstWriteAsked: @Sendable (_ ourDid: String) async -> Void
   private let movedBack: @Sendable (_ ourDid: String) -> Void
   private let forgetMarks: @Sendable (_ did: String) async -> Void
   private let backupOutdated: @Sendable () -> Void
@@ -45,6 +47,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   ///   - control: owes a peer the chat's timer after a resend of history.
   ///   - isMain: false on a linked device, which announces nothing as restored.
   ///   - ownRootNaming: the root a linked device asks for a session from one of its DIDs.
+  ///   - firstWriteHeld: whether nothing is to be written from our DID yet (`FirstWriteWait`).
+  ///   - firstWriteAsked: the session with our root has been seen to for our DID.
   ///   - movedBack: the contact of our DID is back on the DID it had before its last move.
   ///   - backupOutdated: the same, inside the transaction that moves the chat.
   ///   - forgetMarks: the DID the contact left in that move takes no more marks.
@@ -64,8 +68,12 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     forgetMarks: @escaping @Sendable (String) async -> Void = { _ in },
     clock: any NyxClock = SystemClock(),
     sleeper: any Clock<Duration> = ContinuousClock(),
-    ownRootNaming: @escaping @Sendable (String) async -> String?
+    ownRootNaming: @escaping @Sendable (String) async -> String?,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    firstWriteAsked: @escaping @Sendable (String) async -> Void
   ) {
+    self.firstWriteHeld = firstWriteHeld
+    self.firstWriteAsked = firstWriteAsked
     self.service = service
     self.messages = messages
     self.directory = directory
@@ -159,6 +167,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         if Task.isCancelled { return }
         let pair = RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid)
         if !(await isolated.isIsolated(pair.ourDid)) { continue }
+        // What it owes waits for the mailbox's own link, or for the person writing there
+        if next.fromSpare { continue }
         do {
           // The session of a mailbox of its own is something of that mailbox: it writes no other.
           // No timer writes it either: a resend put off waits for its next link-up
@@ -319,9 +329,13 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
 
   /// A linked device starts the session between its DID of a chat and our root once that root's
   /// list names the DID: the main device asks none of a device, and what it keeps of the chat for
-  /// this one waits for it. Asked again after a day when no answer made the session.
+  /// this one waits for it. Asked again after a day when no answer made the session. Only on a
+  /// link-up the sweep dialled or the one opening the chat dialled, and only once the DID may be
+  /// written from.
   private func askOwnRoot(from did: String) async {
-    guard let root = await ownRootNaming(did) else { return }
+    guard SweptLinkUp.active || OpenedLinkUp.active, !(await firstWriteHeld(did)),
+      let root = await ownRootNaming(did)
+    else { return }
     do {
       let ratchet = service()
       if try await ratchet.needsSession(
@@ -329,6 +343,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
       {
         await ratchet.requestReset(ourDid: did, peerDid: root, reason: .new)
       }
+      await firstWriteAsked(did)
     } catch is CancellationError {
       return
     } catch {
@@ -347,7 +362,9 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   private func serve(
     _ ratchet: RatchetService, ourDid: String, peerDid: String, due: Bool = false
   ) async throws -> Int64 {
-    try await serving.withLock {
+    // What it owes stays owed until the DID may be written from
+    if await firstWriteHeld(ourDid) { return 0 }
+    return try await serving.withLock {
       // Served when the hold is released, which nudges again
       if ratchet.isHeld(ourDid: ourDid, peerDid: peerDid) { return 0 }
       let owed = try await ratchet.owedOf(ourDid: ourDid, peerDid: peerDid)

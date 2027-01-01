@@ -78,14 +78,20 @@ final class ForwardPickerViewModel {
   @ObservationIgnored private let getConversations: GetConversationsUseCase
   @ObservationIgnored private let forward: ForwardMessagesUseCase
   @ObservationIgnored private let openNoteToSelf: OpenNoteToSelfUseCase
+  @ObservationIgnored private let observeChatSetup: ObserveChatSetupUseCase
+  /// The chats as last read, and those of them that take nothing on this device yet.
+  @ObservationIgnored private var conversations: [Conversation]?
+  @ObservationIgnored private var notReady: Set<String>?
   /// Asks the secret code when the note to self is hidden; the sheet draws its dialogs.
   let selection: ConversationSelection
   @ObservationIgnored private let log = NyxLog(.chat)
 
   init(
     getConversations: GetConversationsUseCase, openNoteToSelf: OpenNoteToSelfUseCase,
-    forward: ForwardMessagesUseCase, selection: ConversationSelection
+    forward: ForwardMessagesUseCase, selection: ConversationSelection,
+    observeChatSetup: ObserveChatSetupUseCase
   ) {
+    self.observeChatSetup = observeChatSetup
     self.selection = selection
     self.getConversations = getConversations
     self.forward = forward
@@ -94,24 +100,50 @@ final class ForwardPickerViewModel {
 
   /// Follows the chats while the picker is on screen; the screen runs it as a task of the sheet.
   func follow() async {
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { await self.followNotReady() }
+      group.addTask { await self.followChats() }
+    }
+  }
+
+  private func followChats() async {
     do {
-      for try await conversations in getConversations() {
-        let note = conversations.first { $0.isNoteToSelf } ?? .noteToSelf()
-        let candidates = conversations.filter {
-          ForwardRules.acceptsForward($0) && !$0.isNoteToSelf
-        }
-        .byActivity()
-        state.candidates = candidates
-        state.note = note
-        // A chat that stopped taking forwards while it was picked is no longer picked
-        state.selectedIds = state.selectedIds.filter { id in
-          KotlinText.equals(note.id, id) || candidates.contains { KotlinText.equals($0.id, id) }
-        }
+      for try await next in getConversations() {
+        conversations = next
+        refilter()
       }
     } catch is CancellationError {
       return
     } catch {
       log.error("Chats not loaded for the picker: \(errorTypeName(error))")
+    }
+  }
+
+  private func followNotReady() async {
+    for await next in observeChatSetup.notReady() {
+      notReady = next
+      refilter()
+    }
+    // A directory with no answer leaves every chat as any other
+    if notReady == nil, !Task.isCancelled {
+      notReady = []
+      refilter()
+    }
+  }
+
+  /// Nothing is offered before both are known, so no chat shows that is then taken away.
+  private func refilter() {
+    guard let conversations, let notReady else { return }
+    let note = conversations.first { $0.isNoteToSelf } ?? .noteToSelf()
+    let candidates = conversations.filter {
+      ForwardRules.acceptsForward($0) && !$0.isNoteToSelf && !notReady.contains($0.id)
+    }
+    .byActivity()
+    state.candidates = candidates
+    state.note = note
+    // A chat that stopped taking forwards while it was picked is no longer picked
+    state.selectedIds = state.selectedIds.filter { id in
+      KotlinText.equals(note.id, id) || candidates.contains { KotlinText.equals($0.id, id) }
     }
   }
 

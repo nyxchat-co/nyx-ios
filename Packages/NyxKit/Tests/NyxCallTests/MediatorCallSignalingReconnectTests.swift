@@ -42,7 +42,8 @@ struct MediatorCallSignalingReconnectTests {
       mediatorDidRepository: FakeMediatorDidRepository(did: Self.peer.ourDid),
       lockDeadlineCheck: FakeLockDeadlineCheck(), mediatorDID: "did:peer:2.EzMediator")
     return MediatorCallSignaling(
-      client: client, packer: packer, ringAuthority: FakeCallRingAuthority(), clock: clock)
+      client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
+      firstWriteHeld: { _ in false }, clock: clock)
   }
 
   @Test(

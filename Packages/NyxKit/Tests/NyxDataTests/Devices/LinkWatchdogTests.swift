@@ -45,7 +45,7 @@ struct LinkWatchdogTests {
     outbox = SyncOutbox(
       store: SyncStore(database: storage.database), devices: storage.deviceStore,
       conversations: storage.conversations, contacts: ContactStore(database: storage.database),
-      wire: wire, clock: ManualClock(wallMillis: 1_000))
+      wire: wire, draw: { $0.lowerBound }, clock: ManualClock(wallMillis: 1_000))
     linker = LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
       directory: DeviceDirectory(store: storage.deviceStore),
@@ -59,6 +59,7 @@ struct LinkWatchdogTests {
   /// yet.
   private struct NoMailboxYet: SyncRoutes {
     func isIsolated(_ ourDid: String) async -> Bool { false }
+    func isMailbox(_ ourDid: String) async -> Bool { false }
     func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
     func perConversation() async -> Bool { true }
     func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
@@ -219,7 +220,8 @@ struct LinkWatchdogTests {
     let maximum = SyncOutbox(
       store: SyncStore(database: storage.database), devices: storage.deviceStore,
       conversations: storage.conversations, contacts: ContactStore(database: storage.database),
-      wire: wire, routes: NoMailboxYet(), clock: ManualClock(wallMillis: 1_000))
+      wire: wire, draw: { $0.lowerBound }, routes: NoMailboxYet(),
+      clock: ManualClock(wallMillis: 1_000))
     let use = LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
       directory: DeviceDirectory(store: storage.deviceStore),

@@ -51,6 +51,8 @@ public enum CallEvent: Sendable {
   /// The person answered the ringing or the waiting call `callID`, and the PIN, the IP warning or
   /// the microphone still stands before the answer. It can be answered as long as its caller rings.
   case answerPending(callID: String)
+  /// The person took back the Answer to `callID` before it was carried out: the call rings on.
+  case answerTakenBack(callID: String)
   case decline
   case hangUp
   /// The call ended without the person: the system, another call. A ring is then missed, and a

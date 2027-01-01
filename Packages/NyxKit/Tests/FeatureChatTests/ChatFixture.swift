@@ -113,6 +113,11 @@ final class ChatFixture {
   /// stream the next view model is built with. Empty, the stream says nothing and ends.
   var updateRequiredValues: [UpdateRequired?] = []
 
+  /// Whether the chat is set up on this device, as the next view model is told it: held open, so a
+  /// test can change it. Nil says nothing and ends.
+  var chatSetup:
+    (stream: AsyncStream<ChatSetup?>, continuation: AsyncStream<ChatSetup?>.Continuation)?
+
   init() {
     messageRepository.stub {
       $0.getMessageWindow = { _, _ in TestStreams.of(MessageWindow(messages: [], hasOlder: false)) }
@@ -220,7 +225,8 @@ final class ChatFixture {
       deleteConversationUseCase: DeleteConversationUseCase(
         messageRepository: messageRepository, groupRepository: groupRepository,
         whistleRepository: whistleRepository, messageDeletion: FakeMessageDeletionRepository(),
-        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+        setups: StubChatSetups()),
       setConversationMutedUseCase: SetConversationMutedUseCase(
         messageRepository: messageRepository),
       setConversationBlockedUseCase: SetConversationBlockedUseCase(
@@ -301,6 +307,9 @@ final class ChatFixture {
           continuation.finish()
         }
       },
+      observeChatSetup: { [stream = chatSetup?.stream] _ in
+        stream ?? AsyncStream { $0.finish() }
+      },
       clock: clock,
       globalErrorHandler: errorHandler
     )
@@ -312,8 +321,8 @@ final class ChatFixture {
     let viewModel = makeViewModel(id: id)
     viewModel.onAppear()
     // A held-open link stream is the one job of a whistle screen that never ends
-    #expect(
-      await advanceUntilIdle(viewModel, parkedJobs: whistleTransport.holdsStreamsOpen ? 1 : 0))
+    let parked = (whistleTransport.holdsStreamsOpen ? 1 : 0) + (chatSetup == nil ? 0 : 1)
+    #expect(await advanceUntilIdle(viewModel, parkedJobs: parked))
     return viewModel
   }
 

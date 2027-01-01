@@ -137,7 +137,8 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     for await ready in sessionsReady() {
       // A pair held since a call had its mark cleared as the session was made
       let cleared = (try? await store.clearSent(did: ready.peerDid)) == true
-      guard cleared || ready.wasHeld else { continue }
+      // A spare's session came with a frame of the link pair: the next look tells its peer
+      guard (cleared && !ready.fromSpare) || ready.wasHeld else { continue }
       await reconcileAll()
     }
   }

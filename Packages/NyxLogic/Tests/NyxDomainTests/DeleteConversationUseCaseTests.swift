@@ -4,6 +4,17 @@ import Testing
 
 @testable import NyxDomain
 
+/// The chats named here are not set up on this device.
+private struct NotSetUp: ChatSetupDirectory {
+  var ids: Set<String> = []
+
+  func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> { AsyncStream { $0.finish() } }
+
+  func observeNotReady() -> AsyncStream<Set<String>> { AsyncStream { $0.finish() } }
+
+  func isNotReady(_ conversationId: String) async -> Bool { ids.contains(conversationId) }
+}
+
 /// `DeleteConversationUseCase`: nyx-android's `DeleteConversationUseCaseTest`.
 ///
 /// Android's `GroupRepository.leaveGroup` answers a `kotlin.Result`; the iOS port answers an
@@ -20,7 +31,8 @@ struct DeleteConversationUseCaseTests {
     useCase = DeleteConversationUseCase(
       messageRepository: messageRepository, groupRepository: groupRepository,
       whistleRepository: whistleRepository, messageDeletion: messageDeletion,
-      flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()))
+      flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+      setups: NotSetUp())
   }
 
   private func conversation(_ type: ConversationType, _ status: ConversationStatus) -> Conversation
@@ -268,12 +280,29 @@ struct DeleteConversationUseCaseTests {
     let useCase = DeleteConversationUseCase(
       messageRepository: messageRepository, groupRepository: groupRepository,
       whistleRepository: whistleRepository, messageDeletion: messageDeletion,
-      flush: FlushControlOutboxUseCase(repository: outbox))
+      flush: FlushControlOutboxUseCase(repository: outbox), setups: NotSetUp())
 
     _ = try await useCase("c-1", forEveryone: true)
 
     #expect(await waitUntil { outbox.flushCount == 1 })
     #expect(outbox.calls == [.flushActedIn("did:key:zOurs")])
+  }
+
+  @Test(
+    "a group that is not set up here is deleted here only, with no leave", arguments: [false, true])
+  func notSetUpGroupIsNotLeft(forEveryone: Bool) async throws {
+    givenConversation(.group, .active)
+    let useCase = DeleteConversationUseCase(
+      messageRepository: messageRepository, groupRepository: groupRepository,
+      whistleRepository: whistleRepository, messageDeletion: messageDeletion,
+      flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+      setups: NotSetUp(ids: ["c-1"]))
+
+    let result = try await useCase("c-1", forEveryone: forEveryone)
+
+    #expect(result == .success)
+    #expect(groupRepository.calls.isEmpty)
+    #expect(deletes == [.deleteConversation("c-1")])
   }
 
   @Test("should delete a direct chat for this phone only when the person did not tick the box")

@@ -57,12 +57,16 @@ struct RatchetSessionsImplTests {
     _ peer: RatchetPeer, messages: FakeMessageRepository, hello: StubHelloSender,
     control: FakeControlOutboxRepository = FakeControlOutboxRepository(),
     sleeper: TestClock = TestClock(), isMain: Bool = true,
-    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(), rootNaming: [String: String] = [:]
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(), rootNaming: [String: String] = [:],
+    firstWriteHeld: Set<String> = [],
+    asked: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
   ) -> RatchetSessionsImpl {
     RatchetSessionsImpl(
       service: { peer.service }, messages: { messages }, directory: peer.directory,
       initSender: { hello }, control: { control }, isMain: { isMain }, isolated: isolated,
-      clock: clock, sleeper: sleeper, ownRootNaming: { rootNaming[$0] })
+      clock: clock, sleeper: sleeper, ownRootNaming: { rootNaming[$0] },
+      firstWriteHeld: { firstWriteHeld.contains($0) },
+      firstWriteAsked: { did in asked.withLock { $0.append(did) } })
   }
 
   /// Every one of `dids` is a mailbox of its own.
@@ -127,6 +131,35 @@ struct RatchetSessionsImplTests {
     #expect(reaches.withLock { $0.map { $0?.mailbox } } == [bob.did])
   }
 
+  @Test(
+    "a session from a spare handed over on the link pair writes its mailbox nothing until its link")
+  func spareSessionWaitsForTheLink() async throws {
+    let (alice, bob) = try peers()
+    bob.directory.know(bob.did, alice.did)
+    let messages = FakeMessageRepository()
+    messages.stub {
+      $0.pairsAwaitingSession = { [RatchetPair(ourDid: bob.did, peerDid: alice.did)] }
+    }
+    let held = sessions(
+      bob, messages: messages, hello: StubHelloSender(), isolated: Mailboxes(dids: [bob.did]))
+    let handed = OSAllocatedUnfairLock(initialState: 0)
+    let reading = Task(operation: held.mailboxSessions { _ in handed.withLock { $0 += 1 } })
+    defer { reading.cancel() }
+    let flushed = {
+      messages.calls.contains { if case .flushAwaitingSession = $0 { true } else { false } }
+    }
+
+    try await bob.service.startFromSpare(
+      ourDid: bob.did, peerDid: alice.did,
+      bundle: try await alice.service.mintBundle(ourDid: alice.did))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!flushed())
+    #expect(handed.withLock { $0 } == 0)
+
+    _ = await held.serveMailbox(bob.did)
+    #expect(flushed())
+  }
+
   @Test("a restore is announced from a mailbox of its own only once that mailbox's link is up")
   func mailboxRestoreWaitsForItsLink() async throws {
     let (alice, bob) = try peers()
@@ -143,20 +176,51 @@ struct RatchetSessionsImplTests {
     #expect(alice.initSender.all.first?.reason == .restored)
   }
 
-  @Test("a linked device asks its root for a session when the DID its list names is reached")
-  func aNamedDidAsksItsRoot() async throws {
+  @Test(
+    "a linked device asks its root for a session when the DID its list names is reached",
+    arguments: [false, true])
+  func aNamedDidAsksItsRoot(opening: Bool) async throws {
     let (alice, bob) = try peers()
     let held = sessions(
       alice, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
       isolated: Mailboxes(dids: [alice.did, "did:peer:2.EzUnnamed"]),
       rootNaming: [alice.did: bob.did])
 
-    _ = await held.serveMailbox("did:peer:2.EzUnnamed")
+    await SweptLinkUp.$active.withValue(true) {
+      _ = await held.serveMailbox("did:peer:2.EzUnnamed")
+    }
     #expect(alice.initSender.all.isEmpty)
 
+    // A wake, a send of the person and a redial bring a link up at a time the app did not draw
     _ = await held.serveMailbox(alice.did)
+    #expect(alice.initSender.all.isEmpty)
+
+    // The sweep's link-up, or the one opening the chat made
+    let value = opening ? OpenedLinkUp.$active : SweptLinkUp.$active
+    await value.withValue(true) { _ = await held.serveMailbox(alice.did) }
     #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
     #expect(alice.initSender.all.first?.reason == .new)
+  }
+
+  @Test("a DID that may not be written from yet asks for no session, and then asks once")
+  func aHeldDidWaits() async throws {
+    let (alice, bob) = try peers()
+    let asked = OSAllocatedUnfairLock(initialState: [String]())
+    func serve(held: Set<String>) async {
+      let sessions = sessions(
+        alice, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
+        isolated: Mailboxes(dids: [alice.did]), rootNaming: [alice.did: bob.did],
+        firstWriteHeld: held, asked: asked)
+      await SweptLinkUp.$active.withValue(true) { _ = await sessions.serveMailbox(alice.did) }
+    }
+
+    await serve(held: [alice.did])
+    #expect(alice.initSender.all.isEmpty)
+    #expect(asked.withLock { $0 }.isEmpty)
+
+    await serve(held: [])
+    #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
+    #expect(asked.withLock { $0 } == [alice.did])
   }
 
   @Test("a DID that has a session with its root asks for none")
@@ -166,7 +230,7 @@ struct RatchetSessionsImplTests {
       bob, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
       isolated: Mailboxes(dids: [bob.did]), rootNaming: [bob.did: alice.did])
 
-    _ = await held.serveMailbox(bob.did)
+    await SweptLinkUp.$active.withValue(true) { _ = await held.serveMailbox(bob.did) }
 
     #expect(bob.initSender.all.isEmpty)
   }
@@ -255,7 +319,9 @@ struct RatchetSessionsImplTests {
     let sessions = RatchetSessionsImpl(
       service: { bob.service }, messages: { messages }, directory: bob.directory,
       initSender: { StubHelloSender() }, control: { FakeControlOutboxRepository() },
-      parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock, ownRootNaming: { _ in nil })
+      parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock, ownRootNaming: { _ in nil },
+      firstWriteHeld: { _ in false },
+      firstWriteAsked: { _ in })
     let swept = OSAllocatedUnfairLock(initialState: 0)
     let flush = Task { await sessions.flushUntilCancelled { swept.withLock { $0 += 1 } } }
     defer { flush.cancel() }

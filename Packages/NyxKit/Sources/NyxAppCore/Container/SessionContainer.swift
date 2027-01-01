@@ -10,6 +10,7 @@ import NyxNetwork
 import NyxPay
 import NyxPersistence
 import NyxProtocol
+import NyxWake
 
 /// The part of the app's object graph that reaches the encrypted database: the database and its
 /// stores, and every repository, handler and use case built over them, one instance of each.
@@ -159,7 +160,8 @@ public final class SessionContainer: Sendable {
     single {
       RatchetInitSender(
         service: { [unowned self] in ratchetService }, navia: app.naviaManager,
-        webSocket: app.webSocketRepository, whistleWire: app.accountLinks)
+        webSocket: app.webSocketRepository, whistleWire: app.accountLinks,
+        firstWriteHeld: { [unowned self] did in await firstWriteWait.holds(did) })
     }
   }
   var ratchetSessions: RatchetSessionsImpl {
@@ -181,7 +183,9 @@ public final class SessionContainer: Sendable {
           try? await PayStore(database: database).forgetFunded(did: did)
         },
         clock: app.systemClock,
-        ownRootNaming: { [unowned self] did in try? await deviceDirectory.rootNaming(did) })
+        ownRootNaming: { [unowned self] did in try? await deviceDirectory.rootNaming(did) },
+        firstWriteHeld: { [unowned self] did in await firstWriteWait.holds(did) },
+        firstWriteAsked: { [unowned self] did in await firstWriteWait.asked(did) })
     }
   }
   var receiveDidAttributesReader: ReceiveDidAttributesReader {
@@ -299,7 +303,8 @@ public final class SessionContainer: Sendable {
     single {
       SyncOutbox(
         store: syncStore, devices: deviceStore, conversations: conversationStore,
-        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock,
+        contacts: contactStore, wire: controlWire, draw: SyncOutbox.systemDraw,
+        routes: syncRoutes, clock: app.systemClock,
         spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) }
       )
       .sendingCallWords(app.callWordGate)
@@ -1020,15 +1025,61 @@ public final class SessionContainer: Sendable {
         rosterLock: rosterLock)
     }
   }
+  /// The times the mailbox waits keep, in the preferences.
+  var mailboxMoveTimes: MailboxMoveTimes {
+    MailboxMoveTimes(
+      due: { [unowned self] key in
+        try app.securePreferences.getLong(key, defaultValue: 0)
+      },
+      keep: { [unowned self] key, at in try app.securePreferences.saveLong(key, at) })
+  }
+
+  /// The wait before the first write from a new mailbox of this linked device.
+  var firstWriteWait: FirstWriteWait {
+    single { FirstWriteWait(store: deviceStore, isolated: syncRoutes, clock: app.systemClock) }
+  }
+
+  /// What keeps a new mailbox apart from the link pair.
+  var linkPairQuiet: LinkPairQuiet {
+    single {
+      LinkPairQuiet(
+        pairs: { [unowned self] in
+          var dids: [String] = []
+          for device in (try? await deviceStore.ownDevices()) ?? []
+          where (try? await mailboxStore.get(did: device.linkOurDid)) != nil {
+            dids.append(device.linkOurDid)
+          }
+          return dids
+        },
+        lastUp: { [unowned self] did in
+          (try? await mailboxStore.get(did: did))?.lastAuthAt ?? 0
+        },
+        hitPending: { [unowned self] did in
+          let owners = (try? await mailboxRepository.wakeKeyOwners()) ?? []
+          return app.wakeTagStore.pendingHits().contains { slot in
+            guard let key = WakeSlot.key(of: slot, among: owners.map(\.wakeKey)) else {
+              return false
+            }
+            return owners.contains { $0.wakeKey == key && $0.did == did }
+          }
+        },
+        times: mailboxMoveTimes, anonymity: app.maximumAnonymity)
+    }
+  }
+
+  /// When the sweep takes the link pair for an overdue key report.
+  var linkReportSweep: LinkReportSweep {
+    single {
+      LinkReportSweep(
+        overdue: { [unowned self] in await syncOutbox.overdueReport() }, times: mailboxMoveTimes)
+    }
+  }
+
   var mailboxMigrator: MailboxMigrator {
     single {
       let migrator = MailboxMigrator(
         anonymity: app.maximumAnonymity, store: mailboxStore,
-        times: MailboxMoveTimes(
-          due: { [unowned self] key in
-            try app.securePreferences.getLong(key, defaultValue: 0)
-          },
-          keep: { [unowned self] key, at in try app.securePreferences.saveLong(key, at) }),
+        times: mailboxMoveTimes,
         conversationStore: conversationStore,
         receiveDids: receiveDidFactory, naviaRepository: app.naviaRepository,
         channel: app.mailboxLinks,
@@ -1081,6 +1132,7 @@ public final class SessionContainer: Sendable {
           (try? await deviceDirectory.peerDevices(peer)) ?? []
         },
         lists: ownDeviceLists,
+        linkPair: linkPairQuiet, firstWrites: firstWriteWait,
         devicesPending: { [unowned self] in (try? await deviceMinter.pending()) ?? 0 },
         mintDevice: { [unowned self] in _ = try? await deviceMinter.mintAll(limit: 1) },
         mintDevices: { [unowned self] in (try? await deviceMinter.mintAll()) ?? 0 },

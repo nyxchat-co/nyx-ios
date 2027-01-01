@@ -121,7 +121,8 @@ struct GroupCallStripRunTests {
         return room
       },
       makeChannel: { _ in OpenChannel() }, system: NoSystem(), seats: RootSeats(),
-      isOnMailbox: { _ in false }, keepPairsHeld: {}, releasePairs: {}, isLinked: { false },
+      isOnMailbox: { _ in false }, firstWriteHeld: { _ in false }, keepPairsHeld: {},
+      releasePairs: {}, isLinked: { false },
       leavesTor: { true }, isLocked: { false }, nowMs: nowMs)
   }
 }

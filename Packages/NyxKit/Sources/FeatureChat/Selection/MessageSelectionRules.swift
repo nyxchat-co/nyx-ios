@@ -42,7 +42,7 @@ enum MessageSelectionRules {
   /// `isOwn` says whether a message is one we sent, which decides Edit together with `canReply`.
   static func actionsOf(
     _ selected: [Message], in conversation: Conversation?, canReply: Bool,
-    isOwn: (Message) -> Bool, pinnedIds: Set<String> = []
+    isOwn: (Message) -> Bool, pinnedIds: Set<String> = [], takesActions: Bool = true
   ) -> [MessageAction] {
     if selected.isEmpty { return [] }
     var actions: [MessageAction] = []
@@ -52,7 +52,7 @@ enum MessageSelectionRules {
       actions.append(.edit)
     }
     if canForward(selected, from: conversation) { actions.append(.forward) }
-    if selected.count == 1, let only = selected.first {
+    if takesActions, selected.count == 1, let only = selected.first {
       if pinnedIds.contains(only.id) {
         if PinRules.canUnpin(in: conversation) { actions.append(.unpin) }
       } else if PinRules.canPin(only, in: conversation) {

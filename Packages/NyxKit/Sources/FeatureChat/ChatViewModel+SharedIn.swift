@@ -19,6 +19,9 @@ extension ChatViewModel {
   /// selection through the same two doors as the pickers, so the availability checks, the whistle
   /// gating and the whistle warnings at Send apply unchanged. Nothing is sent.
   ///
+  /// A chat this linked device cannot write in yet takes none of it, so no stored draft is
+  /// touched: the share is handed back to be placed elsewhere and the line of the chat says why.
+  ///
   /// The gates need the conversation (and a whistle's record), which load after the chat opens, so
   /// this waits for them, up to `sharedInReadyTimeout`. Past that nothing is added, every item is
   /// handed back to the staging, and the composer says attachments are not available.
@@ -46,10 +49,10 @@ extension ChatViewModel {
     sharedInWaiting[id]?.timeout = timeout
   }
 
-  /// Whether the conversation and, for a whistle, its record are known: what the checks of the
-  /// pickers rest on.
+  /// Whether the conversation, whether it can be written in and, for a whistle, its record are
+  /// known: what the checks of the pickers rest on.
   private var isReadyForSharedContent: Bool {
-    guard state.conversation != nil else { return false }
+    guard state.conversation != nil, isChatSetupKnown else { return false }
     return !state.isWhistle || state.whistleAttachmentSupport != nil
   }
 
@@ -66,6 +69,16 @@ extension ChatViewModel {
   }
 
   private func deliverSharedIn(_ content: SharedContent) {
+    if let setup = state.chatSetup {
+      messageSource.send(
+        setup == .beingSetUp ? .linkedChatBeingSetUp : .linkedChatNotSetUp)
+      if let handBackShare {
+        handBackShare(content)
+      } else {
+        discardPicks(content.media + content.documents)
+      }
+      return
+    }
     if let shared = content.text {
       state.messageInput =
         KotlinText.isBlank(state.messageInput) ? shared : state.messageInput + "\n" + shared

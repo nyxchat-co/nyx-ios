@@ -9,13 +9,16 @@ import NyxProtocol
 /// tells the main device the DID, its identity key and the bundles the peers of the root start a
 /// session from (`sync device-keys`, navia's `docs/protocol.md`, 7.7). The mediator allows 500 new
 /// bindings a day, so one pass makes at most `maxPerPass`; a later pass goes on with the rest.
+///
+/// At Maximum each DID is a mailbox, and mailboxes made in a burst, or one for every chat of the
+/// account, would tie those chats together for the mediator. There only a chat made after the link
+/// gets one, on the schedule of the chat moves (`MailboxMigrator`); the chats the link brought get
+/// none by themselves. A device whose link pair is no mailbox, as one linked below Maximum and
+/// raised later, makes none there: its pair is on the main connection, and a mailbox made beside it
+/// would be tied to the account.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
-
-  /// How many mailboxes a Maximum device makes in one go, when it joins and when a chat arrives:
-  /// a burst of new mailboxes would tie them together in time for the mediator; the rest follow
-  /// on the schedule of the chat moves (`MailboxMigrator`).
-  public static let chatsAtMaximum = 1
+  static let chatsAtMaximum = 1
 
   private let roots: OwnRoots
   private let transport: any DeviceLinkTransport
@@ -24,14 +27,22 @@ public struct DeviceMinter: Sendable {
   private let directory: DeviceDirectory
   /// Read before each DID: the level can reach Maximum while a pass runs.
   private let anonymity: any MaximumAnonymityRepository
+  /// Whether the person or the main device has chosen a level: until then none is below Maximum.
+  private let levelChosen: @Sendable () -> Bool
+  /// Whether our DID of the link pair is a mailbox.
+  private let pairIsMailbox: @Sendable (_ ourDid: String) async -> Bool
   /// One pass at a time: two would each make a DID for the same root.
   private let pass = AsyncLock()
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
-    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository
+    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository,
+    levelChosen: @escaping @Sendable () -> Bool,
+    pairIsMailbox: @escaping @Sendable (String) async -> Bool
   ) {
     self.anonymity = anonymity
+    self.levelChosen = levelChosen
+    self.pairIsMailbox = pairIsMailbox
     self.directory = directory
     self.roots = roots
     self.transport = transport
@@ -39,25 +50,49 @@ public struct DeviceMinter: Sendable {
     self.outbox = outbox
   }
 
-  /// How many of our roots this linked device has no DID of its own under yet; none on the main
-  /// device.
+  private var atMaximum: Bool { anonymity.isOn || !levelChosen() }
+
+  /// How many of our roots this linked device still makes a DID for; none on the main device.
   public func pending() async throws -> Int {
     guard try await !directory.isMain() else { return 0 }
-    let done = Set(try await store.thisDevices().map(\.rootDid))
-    return try await roots.all().filter { !done.contains($0.root) }.count
+    return try await waiting().count
   }
 
-  /// How many roots got a DID in this pass.
+  /// The roots with no DID of this device that it makes one for: every one, and at Maximum only
+  /// those of the chats made after the link, none where the link pair is no mailbox.
+  private func waiting() async throws -> [OwnRootChat] {
+    let done = Set(try await store.thisDevices().map(\.rootDid))
+    let chats = try await roots.all().filter { !done.contains($0.root) }
+    guard atMaximum else { return chats }
+    guard let main = try await store.ownDevices().first(where: \.main),
+      await pairIsMailbox(main.linkOurDid)
+    else { return [] }
+    let new = Set(try await store.newChats().map(CodeUnitKey.init))
+    return chats.filter { new.contains(CodeUnitKey($0.conversationId)) }
+  }
+
+  /// The DIDs made the moment chats are filed, by the join or a `contact` item: none at Maximum,
+  /// where each is a mailbox and waits for its turn.
+  public func mintFiled() async throws {
+    guard !atMaximum else { return }
+    try await mintAll()
+  }
+
+  /// How many roots got a DID in this pass. At Maximum a pass makes one at most: a second mailbox
+  /// made right after it would tie the two.
   @discardableResult
   public func mintAll(limit: Int = DeviceMinter.maxPerPass) async throws -> Int {
     try await pass.withLock { try await mint(limit: limit) }
   }
 
   private func mint(limit: Int) async throws -> Int {
-    let done = Set(try await store.thisDevices().map(\.rootDid))
     var count = 0
-    for chat in try await roots.all() where !done.contains(chat.root) {
-      if count >= (anonymity.isOn ? min(limit, Self.chatsAtMaximum) : limit) { break }
+    let startedAtMaximum = atMaximum
+    for chat in try await waiting() {
+      if count >= (atMaximum ? min(limit, Self.chatsAtMaximum) : limit) { break }
+      // The level reached Maximum during the pass: what is left waits for its turn, the old chats for
+      // good
+      if !startedAtMaximum, atMaximum { break }
       guard let did = await transport.mintDeviceDid(conversation: chat.conversationId) else {
         continue
       }
@@ -68,19 +103,19 @@ public struct DeviceMinter: Sendable {
       var identity = bundles.first?.bundle.ik
       if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
       guard let ik = identity else { continue }
-      try await store.putThisDevice(
-        DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true))
       let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
         Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
       }
-      for part in parts.isEmpty ? [[]] : parts {
-        let items = part.map {
-          DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
-        }
-        await outbox.queueLinking(
-          LinkItems.deviceKeys(DeviceKeys(root: chat.root, did: did, ik: ik, bundles: items)),
-          send: .atLinkUp)
+      let reports = (parts.isEmpty ? [[]] : parts).map { part in
+        DeviceKeys(
+          root: chat.root, did: did, ik: ik,
+          bundles: part.map {
+            DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
+          })
       }
+      try await outbox.keep(
+        DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
+        reports: reports, madeFor: chat.conversationId)
       count += 1
     }
     return count
@@ -104,6 +139,7 @@ public actor JoinAccountUseCase: JoinFlow {
   static let tellLimit: Duration = .seconds(5)
   static let markRetry: Duration = .seconds(5)
 
+  private let firstWrites: FirstWriteWait
   private let env: any LinkEnvironment
   private let transport: any DeviceLinkTransport
   private let store: DeviceStore
@@ -138,9 +174,10 @@ public actor JoinAccountUseCase: JoinFlow {
     archive: any LinkArchive, minter: DeviceMinter, signer: any ListSigner,
     ratchet: @escaping @Sendable () -> RatchetService, progress: JoinProgress,
     rootMover: any LinkedRootMover, marker: any JoinMarker, confirmation: JoinConfirmation,
-    unfinished: UnfinishedJoin, clock: any NyxClock = SystemClock(),
+    unfinished: UnfinishedJoin, firstWrites: FirstWriteWait, clock: any NyxClock = SystemClock(),
     sleeper: any Clock<Duration> = ContinuousClock()
   ) {
+    self.firstWrites = firstWrites
     self.clock = clock
     self.sleeper = sleeper
     self.rootMover = rootMover
@@ -428,7 +465,10 @@ public actor JoinAccountUseCase: JoinFlow {
   /// The join is complete once the main device has this device on its lists and the mark is off
   /// the disk. The DIDs that are not made by then follow while the app is open already.
   private func confirm() async {
-    guard progress.advance(from: .importing, to: .minting) else { return }
+    // At Maximum the join makes no DID: nothing is being prepared, and nothing is waited for
+    if await env.level() != .maximum {
+      guard progress.advance(from: .importing, to: .minting) else { return }
+    }
     var complete = await confirmation.wait()
     if Task.isCancelled { return }
     if complete { complete = await finishMark() }
@@ -502,15 +542,21 @@ public actor JoinAccountUseCase: JoinFlow {
   public func mintNew() async {
     do {
       guard try await store.ownDevices().contains(where: \.main) else { return }
-      // At Maximum each DID is a mailbox: the most recent chat gets its own now, so the device is
-      // not mute in it, and the rest one at a time on the schedule of the chat moves
-      // (`MailboxMigrator`)
-      let limit =
-        await env.level() == .maximum ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
-      try await minter.mintAll(limit: limit)
+      try await minter.mintFiled()
     } catch {
       log.warning("Minting the device DIDs failed: \(errorTypeName(error))")
     }
+  }
+
+  /// The DIDs the stored lists of `roots` name.
+  private func listed(under roots: [String?]) async -> Set<String> {
+    var dids = Set<String>()
+    for root in roots.compactMap({ $0 }) {
+      if let list = try? await store.list(root: root), list.own {
+        dids.formUnion(DeviceListBlob.devices(of: list.blob))
+      }
+    }
+    return dids
   }
 
   /// The main device's `lists`: the signed lists of our roots, to carry in band, and the spares to
@@ -524,14 +570,26 @@ public actor JoinAccountUseCase: JoinFlow {
       else { continue }
       let named = Set(DeviceListBlob.devices(of: entry.blob))
       let ours = (try? await store.thisDevices()) ?? []
-      if let old = ours.first(where: { $0.rootDid != entry.root && named.contains($0.deviceDid) })?
+      let old = ours.first(where: { $0.rootDid != entry.root && named.contains($0.deviceDid) })?
         .rootDid
-      {
+      // Read before the move ends the list of the old root
+      let before = await listed(under: [entry.root, old])
+      if let old {
         do {
           try await rootMover.move(old: old, new: entry.root)
         } catch {
           log.warning("A moved root was not followed: \(errorTypeName(error))")
         }
+      }
+      let fresh = ((try? await store.thisDevices()) ?? []).filter {
+        $0.rootDid == entry.root && named.contains($0.deviceDid) && !before.contains($0.deviceDid)
+      }
+      do {
+        // Held before the list is stored, so its chat never shows as set up in between
+        try await firstWrites.begin(fresh.map(\.deviceDid))
+      } catch {
+        log.warning("The wait of a new mailbox was not kept: \(errorTypeName(error))")
+        continue
       }
       try? await store.putList(
         DeviceListRecord(
@@ -547,7 +605,7 @@ public actor JoinAccountUseCase: JoinFlow {
         continue
       }
       do {
-        try await ratchet().startOutbound(
+        try await ratchet().startFromSpare(
           ourDid: ours, peerDid: spare.peer, bundle: spare.spare.bundle(ik: spare.ik))
       } catch {
         log.warning("A spare could not start a session: \(errorTypeName(error))")

@@ -6,7 +6,7 @@ import SwiftUI
 /// What the banner under the chat header says, if anything: nyx-android's `ChatStatusBanner`
 /// branches. A pending whistle, a closed one, a group we left and one whose creator removed us
 /// each explain the disabled or missing composer below, and so does a connection the other person
-/// has not accepted, waiting or expired.
+/// has not accepted, waiting or expired, and a chat a linked device cannot write in yet.
 enum ChatStatusBannerContent: Hashable, Sendable {
   /// "Waiting for them to accept your invitation": the neutral tone.
   case connectionWaiting
@@ -28,15 +28,20 @@ enum ChatStatusBannerContent: Hashable, Sendable {
   case groupLeft
   /// The group's creator removed us: the neutral tone.
   case groupRemoved
+  /// A linked device has no DID of its own in the chat and gets none by itself: the neutral tone.
+  case chatNotSetUp
+  /// The same for a chat made after the link, which waits for its turn: the neutral tone.
+  case chatBeingSetUp
 
   /// The banner for these flags, in Android's order: a connection that is waiting or expired
   /// first, then a pending whistle, then a closed one, then a group we left, which says we were
-  /// removed when the creator removed us. Nil for an active chat, which shows none.
+  /// removed when the creator removed us, then a chat that is not set up on this device. Nil for
+  /// an active chat, which shows none.
   init?(
     isWhistlePending: Bool, isWhistleClosed: Bool, isGroupLeft: Bool, isGroupRemoved: Bool = false,
     pendingConnection: PendingConnectionState? = nil,
     isWhistleWaitingForTor: Bool = false, isWhistleTorStalled: Bool = false,
-    whistleBusyRetryAt: Int64? = nil
+    whistleBusyRetryAt: Int64? = nil, chatSetup: ChatSetup? = nil
   ) {
     if pendingConnection == .waiting {
       self = .connectionWaiting
@@ -56,6 +61,8 @@ enum ChatStatusBannerContent: Hashable, Sendable {
       self = .whistleClosed
     } else if isGroupLeft {
       self = isGroupRemoved ? .groupRemoved : .groupLeft
+    } else if let chatSetup {
+      self = chatSetup == .beingSetUp ? .chatBeingSetUp : .chatNotSetUp
     } else {
       return nil
     }
@@ -69,7 +76,9 @@ enum ChatStatusBannerContent: Hashable, Sendable {
       pendingConnection: state.pendingConnection,
       isWhistleWaitingForTor: state.isWhistleWaitingForTor,
       isWhistleTorStalled: state.isWhistleTorStalled,
-      whistleBusyRetryAt: state.whistleBusyRetryAt)
+      whistleBusyRetryAt: state.whistleBusyRetryAt,
+      // A blocked contact's chat says that, and nothing of this
+      chatSetup: state.isBlocked ? nil : state.chatSetup)
   }
 
   var messageKey: L10nKey {
@@ -82,6 +91,8 @@ enum ChatStatusBannerContent: Hashable, Sendable {
     case .whistleClosed: .whistlesClosedBanner
     case .groupLeft: .groupLeftBanner
     case .groupRemoved: .groupRemovedBanner
+    case .chatNotSetUp: .linkedChatNotSetUp
+    case .chatBeingSetUp: .linkedChatBeingSetUp
     }
   }
 

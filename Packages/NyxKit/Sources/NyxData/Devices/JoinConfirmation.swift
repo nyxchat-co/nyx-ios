@@ -5,9 +5,9 @@ import NyxProtocol
 
 /// The last step of a join: the main device answers the first DID this device made with a signed
 /// list that names it, and only then is this device a part of the account. A main device signs no
-/// list for an account with no chats: that asks for no answer. At Maximum the report of a new
-/// mailbox waits until the link of the pair next comes up by itself, which can be a day, so there
-/// the join is complete once the first mailbox is made and its report is queued with it.
+/// list for an account with no chats: that asks for no answer. At Maximum the join makes no DID, so
+/// there is nothing to wait for: a mailbox is made later, for a chat made after the link
+/// (`MailboxMigrator`).
 /// nyx-android's `JoinConfirmation`.
 public actor JoinConfirmation {
   /// How long a pass waits for a list before it sends its reports again.
@@ -133,7 +133,6 @@ public actor JoinConfirmation {
     do {
       if named.value { return true }
       if try await roots.all().isEmpty { return true }
-      if try await store.thisDevices().isEmpty { return false }
       return await env.level() == .maximum
     } catch {
       log.warning("The last stage of a join was not read: \(errorTypeName(error))")
@@ -153,16 +152,12 @@ public actor JoinConfirmation {
       }
     }
     if try await roots.all().isEmpty { return true }
-    return await env.level() == .maximum && !ours.isEmpty
+    return await env.level() == .maximum
   }
 
-  /// At Maximum one, a mailbox: several at once would tie them together, and the rest follow on
-  /// the schedule of the chat moves.
   private func mint() async {
     do {
-      let limit =
-        await env.level() == .maximum ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
-      try await minter.mintAll(limit: limit)
+      try await minter.mintFiled()
     } catch {
       log.warning("Minting the device DIDs failed: \(errorTypeName(error))")
     }

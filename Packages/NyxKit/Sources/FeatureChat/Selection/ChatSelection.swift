@@ -13,13 +13,14 @@ public final class ChatSelection {
   public init(
     conversationId: String, deleteMessages: DeleteMessagesUseCase,
     getConversations: GetConversationsUseCase, forwardMessages: ForwardMessagesUseCase,
-    openNoteToSelf: OpenNoteToSelfUseCase, selection: ConversationSelection
+    openNoteToSelf: OpenNoteToSelfUseCase, selection: ConversationSelection,
+    observeChatSetup: ObserveChatSetupUseCase
   ) {
     messages = MessageSelectionViewModel(
       conversationId: conversationId, deleteMessages: deleteMessages)
     forwardPicker = ForwardPickerViewModel(
       getConversations: getConversations, openNoteToSelf: openNoteToSelf,
-      forward: forwardMessages, selection: selection)
+      forward: forwardMessages, selection: selection, observeChatSetup: observeChatSetup)
   }
 
   /// The forward picker for `messageId` of `conversationId`, for a screen outside the chat that

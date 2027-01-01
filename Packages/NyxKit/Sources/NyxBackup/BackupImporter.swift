@@ -339,8 +339,10 @@ final class BackupImporter: Sendable {
   ]
 
   /// Files the chats a `contact` item carries into a device that is set up already: a chat it
-  /// holds is left out, unless it is a group we left and joined again (`rejoin`), and so is one whose rows are not those of its kind. Each chat is written
-  /// whole or not at all.
+  /// holds is left out, unless it was accepted since (`accepted`) or is a group we left and joined
+  /// again (`rejoin`), and so is one whose rows are not those of its kind. Each chat is written
+  /// whole or not at all, and a filed one is marked as made after the link
+  /// (`DeviceStore.newChats()`).
   ///
   /// - Returns: the ids of the chats filed.
   func fileContacts(_ items: [ContactRow]) async throws -> [String] {
@@ -356,21 +358,18 @@ final class BackupImporter: Sendable {
         try session.execute("SAVEPOINT contact_item")
         do {
           if known {
-            if try Self.rejoin(item.conv, records, session, &inserter) { filed.append(item.conv) }
+            let accepted = try Self.accepted(item.conv, records, session, &inserter)
+            if try accepted || Self.rejoin(item.conv, records, session, &inserter) {
+              try Self.markNew(item.conv, session)
+              filed.append(item.conv)
+            }
             try session.execute("RELEASE contact_item")
             continue
           }
           for record in records {
-            var rows = record.rows
-            if record.table == "contacts" {
-              // the person may be a contact here already, under another chat
-              rows = try rows.filter {
-                try !session.exists(
-                  "SELECT 1 FROM contacts WHERE did = ?", [$0["did"] ?? .null])
-              }
-            }
-            _ = try inserter.insert(RowCodec.Decoded(table: record.table, rows: rows))
+            try Self.insert(record, session, &inserter)
           }
+          try Self.markNew(item.conv, session)
           try session.execute("RELEASE contact_item")
           filed.append(item.conv)
         } catch {
@@ -391,6 +390,49 @@ final class BackupImporter: Sendable {
       }
       return filed
     }
+  }
+
+  private static func insert(
+    _ record: RowCodec.Decoded, _ session: BackupSession, _ inserter: inout RowInserter
+  ) throws {
+    var rows = record.rows
+    if record.table == "contacts" {
+      // the person may be a contact here already, under another chat
+      rows = try rows.filter {
+        try !session.exists("SELECT 1 FROM contacts WHERE did = ?", [$0["did"] ?? .null])
+      }
+    }
+    _ = try inserter.insert(RowCodec.Decoded(table: record.table, rows: rows))
+  }
+
+  /// A direct chat still waiting for its acceptance when this device was linked, and active in
+  /// `records`: it becomes active here too, as a chat made after the link.
+  ///
+  /// - Returns: whether it did.
+  private static func accepted(
+    _ id: String, _ records: [RowCodec.Decoded], _ session: BackupSession,
+    _ inserter: inout RowInserter
+  ) throws -> Bool {
+    guard let chat = records.first(where: { $0.table == "conversations" })?.rows.first,
+      stored(chat["status"]) == ConversationStatus.active.rawValue,
+      let participants = chat["participants"],
+      try session.exists(
+        "SELECT 1 FROM conversations WHERE id = ? AND type = 'DIRECT' AND status = 'PENDING'",
+        [.text(id)])
+    else { return false }
+    try session.execute(
+      "UPDATE conversations SET status = ?, participants = ? WHERE id = ?",
+      [.text(ConversationStatus.active.rawValue), participants, .text(id)])
+    for record in records where record.table == "contacts" {
+      try insert(record, session, &inserter)
+    }
+    return true
+  }
+
+  private static func markNew(_ id: String, _ session: BackupSession) throws {
+    try session.execute(
+      "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+      [.text(DeviceStore.newChatPrefix + id)])
   }
 
   /// Takes the newer membership of the group `id` that `records` carry: we left the group and joined

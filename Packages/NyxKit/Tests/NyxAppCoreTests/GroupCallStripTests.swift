@@ -168,7 +168,8 @@ struct GroupCallRequestTests {
       store: StubGroupCalls(calls: calls), outbox: NoOutbox(), context: { _ in nil },
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
       makeChannel: { _ in NoChannel() }, system: NoSystem(), seats: RootSeats(),
-      isOnMailbox: { _ in false }, keepPairsHeld: {}, releasePairs: {}, isLinked: { linked },
+      isOnMailbox: { _ in false }, firstWriteHeld: { _ in false }, keepPairsHeld: {},
+      releasePairs: {}, isLinked: { linked },
       leavesTor: { true }, isLocked: { false })
   }
 }

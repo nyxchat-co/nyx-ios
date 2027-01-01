@@ -96,6 +96,10 @@ public final class ShareTargetViewModel: BaseViewModel {
   @ObservationIgnored private var pickingRoutes: NewConversationRoutes?
 
   @ObservationIgnored private var conversations: [Conversation] = []
+  @ObservationIgnored private var notReady: Set<String> = []
+  /// The conversations were read: a list that failed to load stays empty.
+  @ObservationIgnored private var hasConversations = false
+  private let observeChatSetup: ObserveChatSetupUseCase
   @ObservationIgnored private var noteTitle = ""
   @ObservationIgnored private var hasAppeared = false
   /// The share was handed on or dropped, and the picker is leaving.
@@ -111,8 +115,10 @@ public final class ShareTargetViewModel: BaseViewModel {
     selection: ConversationSelection,
     pendingShare: PendingShareStore,
     notifier: InAppNotifier,
+    observeChatSetup: ObserveChatSetupUseCase,
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
+    self.observeChatSetup = observeChatSetup
     self.getConversationsUseCase = getConversationsUseCase
     self.filterShareTargetsUseCase = filterShareTargetsUseCase
     self.openNoteToSelfUseCase = openNoteToSelfUseCase
@@ -140,10 +146,18 @@ public final class ShareTargetViewModel: BaseViewModel {
     guard !hasAppeared else { return }
     hasAppeared = true
     launchWithErrorHandling { [self] in
+      for await next in observeChatSetup.notReady() {
+        try Task.checkCancellation()
+        notReady = next
+        if hasConversations { refilter() }
+      }
+    }
+    launchWithErrorHandling { [self] in
       do {
         for try await conversations in try await getConversationsUseCase() {
           try Task.checkCancellation()
           self.conversations = conversations
+          hasConversations = true
           state.isLoading = false
           refilter()
         }
@@ -152,6 +166,7 @@ public final class ShareTargetViewModel: BaseViewModel {
       } catch {
         log.warning("Failed to load share targets: \(errorTypeName(error))")
         conversations = []
+        hasConversations = false
         state.isLoading = false
         state.targets = ShareTargets(chats: [], whistles: [])
       }
@@ -352,11 +367,12 @@ public final class ShareTargetViewModel: BaseViewModel {
 
   private func refilter() {
     state.targets = filterShareTargetsUseCase(
-      conversations: conversations, query: state.query, noteTitle: noteTitle)
+      conversations: conversations, query: state.query, noteTitle: noteTitle, notReady: notReady)
     // What can still be picked, whatever the search hides
     let open = Set(
-      filterShareTargetsUseCase(conversations: conversations, query: "", noteTitle: noteTitle)
-        .chats.map(\.id))
+      filterShareTargetsUseCase(
+        conversations: conversations, noteTitle: noteTitle, notReady: notReady
+      ).chats.map(\.id))
     state.selectedIds.removeAll {
       $0 != Conversation.noteToSelfStandInId && !open.contains($0)
     }

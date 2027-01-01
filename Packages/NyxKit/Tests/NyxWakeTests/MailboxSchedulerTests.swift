@@ -17,6 +17,13 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
     var clock: Int64 = 0
     var torDown = false
     var givenUp: [String] = []
+    /// What a wake hit announced, with how many dials had been made by then.
+    var woken: [(dids: Set<String>, dials: Int)] = []
+    /// The dials the sweep made as its own.
+    var swept: [String] = []
+    var report: String?
+    var leftAlone: Set<String> = []
+    var awaiting: Set<String> = []
   }
 
   let state = OSAllocatedUnfairLock(initialState: State())
@@ -37,6 +44,10 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
 
   func giveUp(_ did: String) async { state.withLock { $0.givenUp.append(did) } }
 
+  func woken(_ dids: Set<String>) async {
+    state.withLock { $0.woken.append((dids, $0.dials.count)) }
+  }
+
   func mailbox(of slot: String) async -> String? { owners[slot] }
 
   func dial(_ did: String) async -> Bool {
@@ -54,6 +65,17 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
       return !state.fails.contains(did)
     }
   }
+
+  func dialForSweep(_ did: String) async -> Bool {
+    state.withLock { $0.swept.append(did) }
+    return await dial(did)
+  }
+
+  func reportDue(openFor age: Duration) async -> String? { state.withLock { $0.report } }
+
+  func held() async -> Set<String> { state.withLock { $0.leftAlone } }
+
+  func awaitingFirstWrite() async -> Set<String> { state.withLock { $0.awaiting } }
 
   func hangUp(_ did: String) async {
     state.withLock {
@@ -240,6 +262,20 @@ struct MailboxSchedulerTests {
     _ = await scheduler.send("a")
 
     #expect(dialer.dials == ["a", "a"])
+  }
+
+  @Test("a hit tells which mailboxes it dials before it dials them, and no other dial does")
+  func wakeIsToldFirst() async {
+    let dialer = FakeDialer(owners: ["slot": "a"])
+    let scheduler = MailboxScheduler(dialer: dialer, sleep: { _ in })
+
+    _ = await scheduler.send("b")
+    await scheduler.hits(["slot"])
+
+    let told = dialer.state.withLock { $0.woken }
+    #expect(told.map(\.dids) == [["a"]])
+    #expect(told.map(\.dials) == [1])
+    #expect(dialer.dials == ["b", "a"])
   }
 
   @Test("a hit for a link that went down without the scheduler hearing of it dials it again")
@@ -495,5 +531,75 @@ struct MailboxSchedulerTests {
 
     #expect(swept == "m1")
     #expect(dialer.dials == ["m1"])
+  }
+
+  @Test("only the sweep dials as the sweep: a send, a pin and a wake do not")
+  func sweepDialsAsItsOwn() async {
+    let dialer = FakeDialer(
+      boxes: [MailboxActivity(did: "m1", lastConnectedAtMs: -10 * day, lastTrafficAtMs: -10 * day)],
+      owners: ["slot-a": "a"])
+    let scheduler = scheduler(dialer)
+
+    _ = await scheduler.send("s")
+    await scheduler.pin("p")
+    _ = await scheduler.hits(["slot-a"])
+    _ = await scheduler.sweepOnce()
+
+    #expect(dialer.state.withLock { $0.swept } == ["m1"])
+  }
+
+  @Test("a mailbox the app leaves alone is dialled by neither a wake nor the sweep, and stays owed")
+  func leftAlone() async {
+    let dialer = FakeDialer(
+      boxes: [MailboxActivity(did: "a", lastConnectedAtMs: -10 * day, lastTrafficAtMs: -10 * day)],
+      owners: ["slot-a": "a"])
+    dialer.state.withLock { $0.leftAlone = ["a"] }
+    let scheduler = scheduler(dialer)
+
+    let owed = await scheduler.hits(["slot-a"])
+    _ = await scheduler.sweepOnce()
+    #expect(owed == ["slot-a"])
+    #expect(dialer.dials.isEmpty)
+
+    dialer.state.withLock { $0.leftAlone = [] }
+    _ = await scheduler.sweepOnce()
+    #expect(dialer.state.withLock { $0.swept } == ["a"])
+  }
+
+  @Test(
+    "a mailbox that waits for a link-up of its own is hung up and dialled as the sweep's, pinned, idle or up without this scheduler",
+    arguments: ["pinned", "idle", "untracked"])
+  func awaitingIsTakenWhileUp(link: String) async {
+    let dialer = FakeDialer(boxes: [
+      MailboxActivity(did: "a", lastConnectedAtMs: 0, lastTrafficAtMs: 0)
+    ])
+    let scheduler = scheduler(dialer)
+    switch link {
+    case "pinned": await scheduler.pin("a")
+    case "idle": _ = await scheduler.send("a")
+    default: dialer.state.withLock { _ = $0.up.insert("a") }
+    }
+    #expect(await scheduler.sweepOnce() == nil)
+
+    dialer.state.withLock { $0.awaiting = ["a"] }
+
+    #expect(await scheduler.sweepOnce() == "a")
+    #expect(dialer.hangUps == ["a"])
+    #expect(dialer.state.withLock { $0.swept } == ["a"])
+    #expect(await scheduler.hot == ["a"])
+  }
+
+  @Test("the sweep takes a mailbox whose report is overdue, though it is not due by its link-ups")
+  func overdueReportIsSwept() async {
+    let dialer = FakeDialer(boxes: [
+      MailboxActivity(did: "pair", lastConnectedAtMs: 0, lastTrafficAtMs: 0)
+    ])
+    let scheduler = scheduler(dialer)
+
+    #expect(await scheduler.sweepOnce() == nil)
+    dialer.state.withLock { $0.report = "pair" }
+
+    #expect(await scheduler.sweepOnce() == "pair")
+    #expect(dialer.state.withLock { $0.swept } == ["pair"])
   }
 }

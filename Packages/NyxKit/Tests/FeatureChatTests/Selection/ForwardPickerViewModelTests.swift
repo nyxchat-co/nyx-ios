@@ -32,7 +32,8 @@ struct ForwardPickerViewModelTests {
           accessRepository: access,
           pushAllowed: { true },
           prompter: RecordingNotificationPermissionPrompter())),
-      selection: rig.selection())
+      selection: rig.selection(),
+      observeChatSetup: ObserveChatSetupUseCase(directory: rig.chatSetups))
   }
 
   private nonisolated static func chat(
@@ -62,6 +63,13 @@ struct ForwardPickerViewModelTests {
       Self.chat("closed", "C", .group, .closed, updatedAt: 6),
     ])
     #expect(viewModel.state.candidates.map(\.id) == ["new", "old"])
+  }
+
+  @Test("a chat this linked device cannot write in yet is no target")
+  func notSetUp() async {
+    rig.chatSetups.set(["new"])
+    await load([Self.chat("old", "Old", updatedAt: 1), Self.chat("new", "New", updatedAt: 9)])
+    #expect(viewModel.state.candidates.map(\.id) == ["old"])
   }
 
   @Test("splits the four most recent from the rest by name, and a search runs over all of them")

@@ -27,8 +27,12 @@ public struct SessionReady: Sendable, Hashable, CustomStringConvertible {
   public let peerDid: String
   /// The session was held since a call (`RatchetService.releaseHeld()`), and is told of only now.
   public let wasHeld: Bool
+  /// The session was made from a spare the main device handed over on the link pair. On a mailbox
+  /// nothing is written for it at once: that would follow the frame of the link pair.
+  public let fromSpare: Bool
 
-  public init(ourDid: String, peerDid: String, wasHeld: Bool = false) {
+  public init(ourDid: String, peerDid: String, wasHeld: Bool = false, fromSpare: Bool = false) {
+    self.fromSpare = fromSpare
     self.ourDid = ourDid
     self.peerDid = peerDid
     self.wasHeld = wasHeld
@@ -460,7 +464,22 @@ public final class RatchetService: RatchetReceiving, Sendable {
   public func startOutbound(ourDid: String, peerDid: String, bundle: PeerBundle) async throws
     -> Bool
   {
-    let made = try await transaction {
+    let made = try await makeSession(ourDid: ourDid, peerDid: peerDid, bundle: bundle)
+    if made { emit(SessionReady(ourDid: ourDid, peerDid: peerDid)) }
+    return made
+  }
+
+  /// `startOutbound` on a spare that came in a frame of the link pair (`sync lists`).
+  public func startFromSpare(ourDid: String, peerDid: String, bundle: PeerBundle) async throws {
+    if try await makeSession(ourDid: ourDid, peerDid: peerDid, bundle: bundle) {
+      emit(SessionReady(ourDid: ourDid, peerDid: peerDid, fromSpare: true))
+    }
+  }
+
+  private func makeSession(ourDid: String, peerDid: String, bundle: PeerBundle) async throws
+    -> Bool
+  {
+    try await transaction {
       let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid)
       if peer?.peerIk == bundle.ik,
         try await store.sessionCount(ourDid: ourDid, peerDid: peerDid) > 0
@@ -472,8 +491,6 @@ public final class RatchetService: RatchetReceiving, Sendable {
         owed: nil)
       return true
     }
-    if made { emit(SessionReady(ourDid: ourDid, peerDid: peerDid)) }
-    return made
   }
 
   /// Moves the pair of `ourDid` from `oldPeerDid` to `newPeerDid`, in one transaction: the

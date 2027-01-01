@@ -171,6 +171,10 @@ public enum LinkItems {
   /// The most bundles one `device-keys` item holds; a group of more members sends several.
   public static let maxBundles = 8
 
+  /// What the text of a `device-keys` item is filled to, with a member `pad` no reader takes: its
+  /// size would otherwise tell how many members a group has.
+  public static let reportBytes = 32 * 1024
+
   /// The most chats one `contact` item holds, and the most rows records one chat has.
   public static let maxContactRows = 16
   public static let maxContactRecords = 8
@@ -222,6 +226,22 @@ public enum LinkItems {
     }
     body.put("bundles", bundles)
     return .linking(.deviceKeys, body)
+  }
+
+  /// `report`, a `device-keys` item, filled to `reportBytes`; a larger one, and any other item,
+  /// as it is.
+  public static func filled(_ report: SyncItem) -> SyncItem {
+    guard case .linking(.deviceKeys, let body) = report else { return report }
+    return .linking(.deviceKeys, padded(body))
+  }
+
+  private static func padded(_ body: JSONObject) -> JSONObject {
+    var filled = body
+    filled.put("pad", "")
+    let size = SyncItem.linking(.deviceKeys, filled).encoded().serialized()?.utf8.count
+    guard let size, size < reportBytes else { return body }
+    filled.put("pad", String(repeating: "0", count: reportBytes - size))
+    return filled
   }
 
   public static func deviceKeys(of item: SyncItem) -> DeviceKeys? {

@@ -62,7 +62,8 @@ struct ChatsSearchIntegrationTests {
         isHiddenCodeSet: StubNoParamsUseCase(false),
         setHiddenCode: StubUseCase<SetHiddenCodeUseCase.Params, Void>(()),
         matchHiddenCode: StubUseCase<String, Bool>(false),
-        stepUp: PinStepUpTesting.stepUp().prompt()),
+        stepUp: PinStepUpTesting.stepUp().prompt(),
+        notReady: { StubChatSetups().observeNotReady() }),
       getConversationForContactUseCase: StubUseCase<String, Conversation?>(nil),
       getLeftGroupMemberNamesUseCase: StubNoParamsUseCase<
         AsyncThrowingStream<[String: [String: String]], any Error>

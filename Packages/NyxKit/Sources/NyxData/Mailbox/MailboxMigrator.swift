@@ -146,9 +146,32 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private enum Due: String {
     case move = "rebind_next_move_at"
     case moveBack = "rebind_next_move_back_at"
-    case mint = "device_next_mint_at"
+    // A wait kept under the earlier key was drawn for chats that no longer get a mailbox
+    case mint = "device_next_new_mint_at"
   }
   private var movesBackLeft = 0
+  /// The least gap between two mailboxes a linked device makes, which the drawn gap comes on top of.
+  static let mintGapMin: Duration = .seconds(30 * 60)
+  /// A mailbox that came due while the app did not run, or while the link pair was busy, is not made
+  /// at once. The time the app still has to be open for it is drawn once, from `owedWait` seconds,
+  /// and kept under `owedKey` in milliseconds, so that short sessions add up to it.
+  static let owedKey = "device_new_mint_owed_ms"
+  static let owedWait: ClosedRange<Double> = 5 * 60...40 * 60
+  /// How long the app is open at a stretch before a mailbox that was ready when the stretch began
+  /// is made, drawn from these seconds: not beside what a session dials as it opens.
+  static let readyFloor: ClosedRange<Double> = 2 * 60...3 * 60
+  /// How often the owed time is counted while the app is open. Two of them with no look: the app did
+  /// not run in between.
+  private static let owedStep: Duration = .seconds(15)
+  private var mintSeen = false
+  /// When the owed time was last counted; nil before the first time since the app opened.
+  private var owedCounted: Int64?
+  /// How long the app has been open at a stretch while a mailbox waited, and the least it has to
+  /// be in this stretch, both in milliseconds.
+  private var openStretch: Int64 = 0
+  private var stretchFloor: Int64 = 0
+  private let linkPair: LinkPairQuiet
+  private let firstWrites: FirstWriteWait
   private var task: Task<Void, Never>?
 
   public init(
@@ -168,6 +191,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     linkedDevices: @escaping @Sendable (String) async -> [String] = { _ in [] },
     lists: any RebindLists = NoRebindLists(),
+    linkPair: LinkPairQuiet, firstWrites: FirstWriteWait,
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
     mintDevices: @escaping @Sendable () async -> Int = { 0 },
@@ -207,6 +231,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     self.oweResend = oweResend
     self.linkedDevices = linkedDevices
     self.lists = lists
+    self.linkPair = linkPair
+    self.firstWrites = firstWrites
     self.devicesPending = devicesPending
     self.mintDevice = mintDevice
     self.mintDevices = mintDevices
@@ -222,6 +248,10 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
 
   public func start() {
     guard task == nil else { return }
+    // The wait an earlier version kept for a linked device's mailboxes
+    if (try? times.due("device_next_mint_at")) ?? 0 != 0 {
+      try? times.keep("device_next_mint_at", 0)
+    }
     task = Task { [self] in
       while !Task.isCancelled {
         await run()
@@ -230,14 +260,20 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
   }
 
-  /// Sleeps until the next pass is due: the tick, or the next move back while some remain (never
-  /// less than 15 seconds), and ends at once when the level changes. False when cancelled.
+  /// Sleeps until the next pass is due: the tick, or before it the next move back while some remain
+  /// and the next mailbox of a linked device (never less than 15 seconds), and ends at once when the
+  /// level changes. False when cancelled.
   private func waitForNext() async -> Bool {
     let untilMove = Duration.milliseconds(
       max(((try? times.due(Due.moveBack.rawValue)) ?? 0) - now(), 0))
-    let untilMint = mintRestDue - now()
     let move = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
-    let delay = untilMint > 0 ? min(move, max(Self.minimumSleep, .milliseconds(untilMint))) : move
+    var due = min(move, untilMint() ?? move)
+    if let ends = await firstWrites.release() {
+      due = min(due, max(Self.minimumSleep, .milliseconds(ends)))
+    }
+    let restIn = mintRestDue - now()
+    if restIn > 0 { due = min(due, max(Self.minimumSleep, .milliseconds(restIn))) }
+    let delay = due
     let level = anonymity.isOn
     let sleeper = sleep
     let anonymity = anonymity
@@ -253,15 +289,31 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     return !Task.isCancelled
   }
 
+  /// How long until the mailbox of a new chat needs a look; nil when none is scheduled. It is made at
+  /// its own time: at the next tick that would be a whole number of them after the session opened.
+  private func untilMint() -> Duration? {
+    if ((try? times.due(Self.owedKey)) ?? 0) != 0 { return Self.owedStep }
+    let at = (try? times.due(Due.mint.rawValue)) ?? 0
+    return at == 0 ? nil : max(Self.minimumSleep, .milliseconds(at - now()))
+  }
+
   public func stop() {
     task?.cancel()
     task = nil
+  }
+
+  /// A session opened: the times of a linked device's mailbox start a stretch of their own.
+  public func sessionOpened() {
+    mintSeen = false
+    owedCounted = nil
+    linkPair.sessionStarted()
   }
 
   /// One pass: confirms what the peer answered, closes the old DIDs that are due, sends again what
   /// nobody answered, and starts the next move when its time has come: onto a mailbox at Maximum,
   /// back to the main account below it.
   func run() async {
+    await firstWrites.release()
     await hastenOldDids()
     await confirmAnswered()
     await closeDue()
@@ -357,16 +409,98 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// when it could not make them all, or the mediator refused more that day: they are made at once,
   /// and a try that got nowhere waits longer each time.
   private func mintNextDevice() async {
-    guard anonymity.isOn else { return await mintRest() }
-    let waiting = await devicesPending()
-    guard waiting > 0 else {
-      forget(.mint)
-      return
+    guard anonymity.isOn else {
+      forgetOwedMint()
+      return await mintRest()
     }
+    let waiting = await devicesPending()
+    // The wait drawn for a queue that emptied never fires on the next new chat
+    guard waiting > 0 else { return forgetOwedMint() }
     let current = now()
-    let gap = Self.gap(chatsLeft: waiting, unit: unit())
-    guard isDue(.mint, at: current, gap: gap), keep(.mint, current, gap) else { return }
+    let first = !mintSeen
+    mintSeen = true
+    guard let owed = try? times.due(Self.owedKey) else { return }
+    if owed != 0 {
+      guard countedDown(owed, at: current) else { return }
+      if await linkPair.busy() { return linkPair.mintWaits() }
+      guard keepOwed(0) else { return }
+      return await mint()
+    }
+    if let at = try? times.due(Due.mint.rawValue), at != 0, current >= at,
+      first || current - at > 2 * Self.owedStep.wholeMilliseconds
+    {
+      return owe(at: current)
+    }
+    var gap = Self.mintGapMin + Self.gap(chatsLeft: waiting, unit: unit())
+    // A wait past the longest is drawn again: cut down to it, it would be one time of day later
+    for _ in 0..<8 where gap > Self.longest(.mint) {
+      gap = Self.mintGapMin + Self.gap(chatsLeft: waiting, unit: unit())
+    }
+    guard isDue(.mint, at: current, gap: gap) else { return }
+    if await linkPair.busy() {
+      // Ready: it waits for the pair alone from here on
+      guard keepOwed(1) else { return }
+      forget(.mint)
+      owedCounted = current
+      return linkPair.mintWaits()
+    }
+    guard keep(.mint, current, gap) else { return }
+    await mint()
+  }
+
+  private func forgetOwedMint() {
+    forget(.mint)
+    forget(Self.owedKey)
+    owedCounted = nil
+    linkPair.release()
+  }
+
+  /// Draws the open-app time a mailbox that is due still waits, in place of its time of day.
+  private func owe(at current: Int64) {
+    let range = Self.owedWait
+    let wait = range.lowerBound + unit() * (range.upperBound - range.lowerBound)
+    guard keepOwed(Int64(wait * 1_000)) else { return }
+    forget(.mint)
+    owedCounted = current
+  }
+
+  /// Takes the time the app was open off what is owed; true once it is used up.
+  private func countedDown(_ owed: Int64, at current: Int64) -> Bool {
+    var left = min(owed, Int64(Self.owedWait.upperBound) * 1_000)
+    let lived = owedCounted.map { current - $0 }
+    if let lived, (0...2 * Self.owedStep.wholeMilliseconds).contains(lived) {
+      left -= lived
+      openStretch += lived
+    } else {
+      openStretch = 0
+      let range = Self.readyFloor
+      let floor = range.lowerBound + unit() * (range.upperBound - range.lowerBound)
+      stretchFloor = owed <= 1 ? Int64(floor * 1_000) : 0
+    }
+    owedCounted = current
+    // Used up is kept as the least there is: 0 is nothing owed
+    return keepOwed(max(left, 1)) && left <= 0 && openStretch >= stretchFloor
+  }
+
+  private func mint() async {
+    linkPair.release()
+    linkPair.hold()
     await mintDevice()
+  }
+
+  private func forget(_ key: String) {
+    guard let kept = try? times.due(key), kept != 0 else { return }
+    try? times.keep(key, 0)
+  }
+
+  private func keepOwed(_ milliseconds: Int64) -> Bool {
+    do {
+      try times.keep(Self.owedKey, milliseconds)
+      return true
+    } catch {
+      log.warning("The wait for a mailbox was not kept: \(errorTypeName(error))")
+      return false
+    }
   }
 
   /// The erase of the phone: a wait after the erased account's tries does not hold the next one's.
@@ -707,6 +841,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           await moveMarks(chat.peerDid, move.old, move.isBack ? nil : move.new)
           await oweResend(move.new, chat.peerDid)
         }
+        await settleLists(move.new)
         // The move can no longer be given up, so the contact's linked devices follow it now, while
         // the old DID still has its sessions
         if devicesNow {
@@ -721,6 +856,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       }
     } catch {
       log.warning("A moved chat was not recorded yet: \(errorTypeName(error))")
+    }
+  }
+
+  /// Outside the transaction of the move: a list is signed by the keys, not by the database.
+  private func settleLists(_ new: String) async {
+    do {
+      try await lists.settle(new: new)
+    } catch {
+      log.warning("The list of a moved root was not signed: \(errorTypeName(error))")
     }
   }
 
@@ -1128,6 +1272,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           try await confirm(move, closeOldAt: now() + delay)
         }
       }
+      await settleLists(move.new)
     } catch {
       log.warning("A moved group was not recorded yet: \(errorTypeName(error))")
     }

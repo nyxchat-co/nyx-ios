@@ -337,6 +337,27 @@ struct ChatUiStateTests {
     #expect(!ChatUiState(conversation: Self.group(), isLeavingGroup: true).canLeaveGroup)
   }
 
+  @Test("a chat this linked device cannot write in yet offers nothing that tells the other side")
+  func notSetUpTakesNoActions() {
+    for chat in [Self.direct(), Self.group()] {
+      var state = ChatUiState(conversation: chat)
+      state.isGroupCreator = true
+      let group = chat.type == .group
+      let offered = [true, group, group, group]
+      func offers() -> [Bool] {
+        [state.canSetTimer, state.canLeaveGroup, state.canRemoveMembers, state.canRenameGroup]
+      }
+
+      state.chatSetup = .notSetUp
+      #expect(state.actingConversation == nil)
+      #expect(offers() == [false, false, false, false])
+
+      state.chatSetup = nil
+      #expect(state.actingConversation == chat)
+      #expect(offers() == offered)
+    }
+  }
+
   @Test("only a group we left reads as left")
   func onlyLeftGroupReadsLeft() {
     #expect(!ChatUiState(conversation: Self.group(.active)).isGroupLeft)

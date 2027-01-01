@@ -20,6 +20,8 @@ public final class SelectionTestRig {
   public let matchHiddenCode = StubUseCase<String, Bool>(answer: { $0 == SelectionTestRig.code })
   public let pinStepUp: PinStepUp
   public let errorHandler = RecordingErrorHandler()
+  /// The chats that cannot be written in yet, set before a row is selected or a picker opened.
+  public let chatSetups = StubChatSetups()
   /// The chats of each act on several that the selection told of.
   public nonisolated let told = OSAllocatedUnfairLock(initialState: [[String]]())
 
@@ -46,7 +48,8 @@ public final class SelectionTestRig {
       isHiddenCodeSet: isHiddenCodeSet,
       setHiddenCode: setHiddenCode,
       matchHiddenCode: matchHiddenCode,
-      stepUp: pinStepUp.prompt(), errorHandler: errorHandler,
+      stepUp: pinStepUp.prompt(),
+      notReady: { [chatSetups] in chatSetups.observeNotReady() }, errorHandler: errorHandler,
       spread: { [told] ids in told.withLock { $0.append(ids) } })
   }
 }
