@@ -91,12 +91,13 @@ extension ChatComposerActions {
 ///
 /// Above the field, on the same glass, the selection strip holds what is about to be sent, with
 /// "Send as file" for the picked photo whose chip is tapped (docs/protocols/attachments.md, "On the
-/// device"). While a voice note records, the pill shows its time and the cancel cue instead of the
-/// field. Send and the mic share one slot: Send once the draft has something to send and fits the
-/// limit, the hold-to-record mic while it has nothing. Under the field, one line at a time: the
-/// attach control's reason once it has been tapped, else the mic's: why the microphone is needed,
-/// with a way to ask again (`microphoneRefusal`). A tap on the mic draws "Hold to record" over
-/// the field instead.
+/// device"). While a voice note records, the strip stands in the field's place (the time, the
+/// waveform and the cancel cue while the mic is held, the bin before them once it is locked); the
+/// field stays under it, so the keyboard stays up. Send and the mic share one slot: Send once the
+/// draft has something to send and fits the limit, the hold-to-record mic while it has nothing.
+/// Under the field, one line at a time: the attach control's reason once it has been tapped, else
+/// the mic's: why the microphone is needed, with a way to ask again (`microphoneRefusal`). A tap
+/// on the mic draws "Hold to record" over the field instead.
 struct ChatComposer: View {
   @Environment(\.nyxTheme) private var theme
   @Environment(\.messageTextScale) private var textScale
@@ -111,6 +112,8 @@ struct ChatComposer: View {
   let state: ChatUiState
   let isFocused: FocusState<Bool>.Binding
   let actions: ChatComposerActions
+  /// The time and loudness of the recording, which only the strip reads.
+  let voiceMeter: VoiceMeter
   let microphoneRefusal: MicrophoneRefusal?
   let onMessageChange: @MainActor (String) -> Void
   let onSend: () -> Void
@@ -140,7 +143,7 @@ struct ChatComposer: View {
     let hasAttachments =
       !state.isEditing && (state.hasPendingAttachments || state.pendingVoiceNote != nil)
     let voiceLocked = state.voiceCapture.isLocked
-    let recorderStarted = state.voiceRecordingMs != nil
+    let recorderStarted = state.isRecordingVoice
     let isRecording = recorderStarted && (holdConfirmed || voiceLocked)
     let showsAttach = state.attachAvailability != .hidden
     // Fails closed: a whistle field keeps its keyboard rule until the row says otherwise
@@ -249,32 +252,22 @@ struct ChatComposer: View {
         NyxDimensions.composerAttachInset
         - (NyxDimensions.minTouchTarget - NyxDimensions.iconSizeMedium) / 2
 
+      // The same for the bin of the recording strip, whose glyph stands where the "+" did
+      let binMargin =
+        NyxDimensions.composerAttachInset
+        - (NyxDimensions.minTouchTarget - NyxDimensions.iconSizeSmall) / 2
+
       // Bottom, so the send slot stays level with the last line when the field grows
       HStack(alignment: .bottom, spacing: .ui(10)) {
         HStack(spacing: showsAttach && !isRecording ? attachMargin : .ui(10)) {
-          if isRecording, let elapsedMs = state.voiceRecordingMs {
-            VoiceRecordingIndicator(
-              elapsedMs: elapsedMs, slideProgress: voiceSlide, locked: voiceLocked
-            )
-            .frame(maxWidth: .infinity)
-            if voiceLocked {
-              Button(L10n.string(.buttonCancel), action: actions.onVoiceCancel)
-                .buttonStyle(.plain)
-                .nyxTextStyle(NyxTypography.labelLarge)
-                .foregroundStyle(theme.colorScheme.error.color)
-                .frame(minHeight: NyxDimensions.minTouchTarget)
-                .contentShape(Rectangle())
-                .accessibilityLabel(L10n.string(.attachmentVoiceRecordCancel))
-            }
-          }
-
           if showsAttach && !isRecording {
             AttachButton(
               enabled: enabled && !holdsViewOnce && state.attachAvailability == .available,
               onClick: actions.onAttachClick, busy: state.isAddingAttachments)
           }
 
-          if !isRecording {
+          // The field stays while the strip stands over it: taken out, it would drop the keyboard
+          ZStack {
             ComposerTextView(
               text: Binding(get: { state.messageInput }, set: { onMessageChange($0) }),
               placeholder: L10n.string(
@@ -283,7 +276,8 @@ struct ChatComposer: View {
               style: Self.fieldStyle.scaled(by: textScale),
               disablesAutocorrection: ComposerKeyboard.disablesAutocorrection(
                 asksIncognito: asksIncognito),
-              isEnabled: takesText, onPasteImage: actions.onPasteAnimatedImage
+              isEnabled: takesText, takesInput: !recorderStarted, isCovered: isRecording,
+              onPasteImage: actions.onPasteAnimatedImage
             )
             .blocksThirdPartyKeyboards(asksIncognito)
             .background(PasteImageHook(onPaste: actions.onImagePaste))
@@ -292,12 +286,21 @@ struct ChatComposer: View {
             .focused(isFocused)
             .padding(.vertical, .ui(12))
             .frame(maxWidth: .infinity)
+
+            if isRecording {
+              VoiceRecordingIndicator(
+                meter: voiceMeter, slideProgress: voiceSlide, locked: voiceLocked,
+                onDiscard: actions.onVoiceCancel)
+            }
           }
         }
         .opacity(holdHintShown ? 0 : 1)
         .animation(holdHintAnimation, value: holdHintShown)
         .padding(
-          .leading, showsAttach && !isRecording ? attachMargin : NyxDimensions.paddingMedium
+          .leading,
+          isRecording && voiceLocked
+            ? binMargin
+            : showsAttach && !isRecording ? attachMargin : NyxDimensions.paddingMedium
         )
         .padding(.trailing, .ui(14))
         .frame(minHeight: NyxDimensions.composerControlSize)
@@ -431,7 +434,8 @@ extension ChatComposer {
   ) {
     self.init(
       state: viewModel.state, isFocused: isFocused, actions: actions,
-      microphoneRefusal: microphoneRefusal, onMessageChange: viewModel.updateMessageInput,
+      voiceMeter: viewModel.voiceMeter, microphoneRefusal: microphoneRefusal,
+      onMessageChange: viewModel.updateMessageInput,
       onSend: viewModel.sendMessage, onScheduleSend: viewModel.onScheduleDraftSheetRequested)
   }
 }

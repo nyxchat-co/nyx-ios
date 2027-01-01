@@ -1,7 +1,23 @@
 {
   "identifier" : "6E1F2A40",
   "nonRenewingSubscriptions" : [],
-  "products" : [],
+  "products" : [
+    {
+      "displayPrice" : "199.99",
+      "familyShareable" : false,
+      "internalID" : "6E1F2A44",
+      "localizations" : [
+        {
+          "description" : "Nyx Lifetime",
+          "displayName" : "Nyx Lifetime",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.nyx.nyxchat.lifetime",
+      "referenceName" : "Lifetime",
+      "type" : "NonConsumable"
+    }
+  ],
   "settings" : {
     "_failTransactionsEnabled" : false,
     "_locale" : "en_US",

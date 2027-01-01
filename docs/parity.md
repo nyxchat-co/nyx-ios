@@ -6264,6 +6264,19 @@ Each entry: what Android does, what iOS does instead, and why.
   control status moves, so a note told to play before it loaded tells `.ready` as Media3 does, and
   the controller also lands the seek when sound starts. Whether a scroll that begins on a track
   reaches the track's gesture at all is SwiftUI's and is not checked on a device.
+- **Recording strip.** While a voice note records, held or locked, the composer's field holds
+  nyx-android's `RecordingStrip` (`ui/chat/components/RecordingStrip.kt`), which its desktop
+  composes: the red dot, the time and the waveform, then the cue to slide towards the start edge
+  while the mic is held; once locked the bin stands first and Send in the mic's slot. The Android
+  phone keeps its own row (the dot, the time, the cue, and Cancel once locked). iOS differs from
+  the desktop in the phone's own parts: the dot pulses, and the strip comes only once the press has
+  lasted a long press, so a tap shows "Hold to record" alone. The cue keeps its size: the
+  waveform gives way to it, down to nothing, and where it still does not fit (large text, a narrow
+  phone in a long language) it takes a line of its own. Held, VoiceOver cancels through the
+  mic's "Cancel recording" action. The field stays under the strip, hidden and taking nothing
+  typed, so the keyboard stays up (`ComposerTextView.takesInput`). The time and the levels are in
+  `VoiceMeter`, not in `ChatUiState`, so a sample redraws the strip alone; it keeps 128 levels,
+  Android's `VOICE_LEVEL_BARS`. Cases in `VoiceRecordingStripTests`.
 - **Pending voice note player.** The held note plays from its draft file through the container's
   `AttachmentViewStore`, which answers a `draft-` id from `VoiceDrafts` before the attachment
   store: the draft's playback item is a row shaped like a message's item, in the encrypted state,
@@ -6979,6 +6992,17 @@ shows a nickname where there is one, where Android shows the name from the group
 - Account delete (`groups.md`, "At an account delete"): `HandOverGroupsUseCase`, run by
   `DeleteAccountUseCase` once the mediator is reached and before the first `account-close` page,
   for at most 10 s; the delete screen lists the groups with the next admin.
+
+## Lifetime from the App Store
+
+- **iOS only.** `com.nyx.nyxchat.lifetime` is a non-consumable given with an offer code and never sold: it is in
+  `StoreProducts.entitling`, not in the plans `offers()` lists. Settings, Subscription and the paywall have "Redeem App
+  Store code", which shows Apple's own sheet while the app is unlocked; a linked device and a Lifetime holder have no row.
+  Android has no such product: its lifetime is a code of ours.
+- **On both apps.** Lifetime held beside a store plan that still renews says to cancel that one in its store
+  (`SubscriptionStatus.lifetimeBeside`). iOS shows Lifetime once the App Store's Lifetime is held and the plan is
+  cancelled, except a family plan, whose codes are managed in it until it ends; Android, and iOS with a lifetime code of
+  ours, show the plan until it ends.
 
 ## Before launch
 

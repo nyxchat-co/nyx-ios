@@ -11,6 +11,8 @@ public final class FakeSubscriptionService: SubscriptionService {
     public var restoredStatus: SubscriptionStatus?
     public var restoreResult = SubscriptionRestoreResult.restored
     public var redeemResult = RedeemResult.accepted
+    /// What the status becomes after the App Store's code sheet.
+    public var storeCodeStatus: SubscriptionStatus?
     public var calls: [String] = []
     public var offersAsked = 0
   }
@@ -53,6 +55,12 @@ public final class FakeSubscriptionService: SubscriptionService {
   }
 
   public func manage() async { box.withLock { $0.calls.append("manage") } }
+  public func redeemStoreCode() async {
+    box.withLock {
+      $0.calls.append("redeemStoreCode")
+      if let redeemed = $0.storeCodeStatus { $0.status = redeemed }
+    }
+  }
 
   public func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {
     box.withLock {

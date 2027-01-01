@@ -15,6 +15,12 @@ struct ComposerTextView: UIViewRepresentable {
   let style: NyxTextStyle
   let disablesAutocorrection: Bool
   let isEnabled: Bool
+  /// False while a voice note is recorded: the field keeps the keyboard up and takes nothing typed,
+  /// since nobody would see it.
+  var takesInput = true
+  /// The recording strip stands where the field is: it is not drawn, nor read by VoiceOver. Done on
+  /// the view itself, since SwiftUI takes the focus from a field it hides, and the keyboard with it.
+  var isCovered = false
   /// An image the keyboard or the Paste menu handed over, with the extension of its type.
   let onPasteImage: @MainActor (Data, String) -> Void
 
@@ -63,6 +69,8 @@ struct ComposerTextView: UIViewRepresentable {
       attributes, range: NSRange(location: 0, length: view.textStorage.length))
     view.tintColor = textColor.uiColor
     view.isEditable = isEnabled
+    view.alpha = isCovered ? 0 : 1
+    view.accessibilityElementsHidden = isCovered
     view.autocorrectionType = disablesAutocorrection ? .no : .default
     view.spellCheckingType = disablesAutocorrection ? .no : .default
     view.accessibilityLabel = placeholder
@@ -148,6 +156,12 @@ struct ComposerTextView: UIViewRepresentable {
       _ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
       ComposerTextView.trimmed(suggestedActions)
+    }
+
+    func textView(
+      _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
+    ) -> Bool {
+      parent.takesInput
     }
 
     func textViewDidChange(_ textView: UITextView) {
