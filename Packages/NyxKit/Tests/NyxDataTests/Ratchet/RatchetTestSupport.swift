@@ -20,6 +20,9 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
     var failingRestore = false
     var used: Set<String> = []
     var returns: [Int64] = []
+    var admins: Set<RatchetPair> = []
+    /// What a received frame told the directory, in order.
+    var told: [String] = []
   }
   struct RestoreFailed: Error {}
 
@@ -70,7 +73,26 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
   var returns: [Int64] { state.withLock { $0.returns } }
 
   func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws {
-    state.withLock { $0.returns.append(previousAt) }
+    state.withLock {
+      $0.returns.append(previousAt)
+      $0.told.append("back")
+    }
+  }
+
+  /// Makes `recordsAsAdmin` say our `ourDid` records `peerDid` as its group's admin.
+  func admin(_ ourDid: String, _ peerDid: String) {
+    state.withLock { _ = $0.admins.insert(RatchetPair(ourDid: ourDid, peerDid: peerDid)) }
+  }
+
+  func recordsAsAdmin(ourDid: String, peerDid: String) async throws -> Bool {
+    state.withLock { $0.admins.contains(RatchetPair(ourDid: ourDid, peerDid: peerDid)) }
+  }
+
+  /// What a received frame told the directory, in order: `adm` with its pair, and `back`.
+  var told: [String] { state.withLock { $0.told } }
+
+  func namesUsAdmin(ourDid: String, peerDid: String) async throws {
+    state.withLock { $0.told.append("adm \(ourDid) \(peerDid)") }
   }
 
   /// The pairs that were told a peer restored its device.

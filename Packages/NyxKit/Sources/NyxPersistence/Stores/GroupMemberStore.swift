@@ -261,17 +261,130 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
-  /// Whether we created `groupId`: our own row records its own group DID as the creator's. Nil
-  /// while we hold no row for the group. Now and on every change.
-  public func observeIsCreator(groupId: String) -> AsyncThrowingStream<Bool?, any Error> {
-    database.observe { db in
+  /// The groups we are in whose recorded admin is somebody else.
+  public func getGroupsWithAnotherAdmin() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT group_id FROM group_members WHERE is_self = 1 AND admin_did IS NOT NULL AND \
+          admin_did != group_did
+          """)
+    }
+  }
+
+  /// Hands the admin our own row of `groupId` records from `from` on to `to`.
+  public func repointAdmin(groupId: String, from: String, to: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :to WHERE group_id = :groupId AND is_self = 1 AND \
+          admin_did = :from
+          """,
+        arguments: ["groupId": groupId, "from": from, "to": to])
+    }
+  }
+
+  /// Whether our row of the group DID `ourDid` records `did` as the group's admin.
+  public func recordsAsAdmin(ourDid: String, did: String) async throws -> Bool {
+    try await database.read { db in
       try Bool.fetchOne(
         db,
         sql: """
-          SELECT admin_did IS NOT NULL AND admin_did = group_did FROM group_members WHERE group_id \
-          = :groupId AND is_self = 1
+          SELECT EXISTS(SELECT 1 FROM group_members WHERE group_did = :ourDid AND is_self = 1 AND \
+          admin_did = :did)
           """,
-        arguments: ["groupId": groupId])
+        arguments: ["ourDid": ourDid, "did": did]) ?? false
+    }
+  }
+
+  /// Records on the row of the current member `did` that they know us as the admin of the group we
+  /// speak in as `ourDid`: they run a build that can take it over. Nothing is written where we are
+  /// not the admin, or where the row says so already.
+  ///
+  /// - Returns: The number of rows marked.
+  public func markKnowsUsAdmin(ourDid: String, did: String) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :ourDid WHERE group_did = :did AND is_self = 0 AND \
+          left_at IS NULL AND admin_did IS NOT :ourDid AND group_id = (SELECT group_id FROM \
+          group_members WHERE group_did = :ourDid AND is_self = 1 AND admin_did = group_did)
+          """,
+        arguments: ["ourDid": ourDid, "did": did])
+      return db.changesCount
+    }
+  }
+
+  /// Whether `member` of `groupId` can take the group over from us, who speak in it as
+  /// `ourGroupDid`: a current member whose row names us, or a DID of ours before this one.
+  public func canTakeOver(
+    groupId: String, ourGroupDid: String, member: GroupMemberRecord
+  ) async throws -> Bool {
+    guard !member.isSelf, member.leftAt == nil, let named = member.adminDid else { return false }
+    let current = try await currentDidOf(groupId: groupId, did: named)
+    return current.utf8.elementsEqual(ourGroupDid.utf8)
+  }
+
+  /// Whether `groupId` was handed to us, who speak in it as `ourGroupDid`: we are its admin and
+  /// did not create it. Only a creator's own row names nobody who added them; what another member's
+  /// leave says does not come into it.
+  public func wasHandedTo(groupId: String, ourGroupDid: String) async throws -> Bool {
+    guard let us = try await getSelfMember(groupId: groupId), let admin = us.adminDid else {
+      return false
+    }
+    return admin.utf8.elementsEqual(ourGroupDid.utf8) && us.addedByDid != nil
+  }
+
+  /// Those of `dids` who are sent a removal of ours again, as the admin of `groupId`: everybody
+  /// while we are the one who created it. Once it was handed to us, only those who have said that
+  /// they know us as its admin: an app that takes no handover drops such a frame and shows its
+  /// owner an empty message, and nothing here is the person's own act.
+  public func takeOurRemovals(
+    groupId: String, ourGroupDid: String, dids: [String]
+  ) async throws -> [String] {
+    guard try await wasHandedTo(groupId: groupId, ourGroupDid: ourGroupDid) else { return dids }
+    var taking: [String] = []
+    for did in dids {
+      if let member = try await getMember(groupId: groupId, groupDid: did),
+        try await canTakeOver(groupId: groupId, ourGroupDid: ourGroupDid, member: member)
+      {
+        taking.append(did)
+      }
+    }
+    return taking
+  }
+
+  /// Records on the tombstone of a member who left who they named as the next admin; the first name
+  /// stays, and none is taken on a tombstone older than `leftSince`. A leaver who named nobody is
+  /// recorded as naming themselves, which hands the group to nobody. Only a leaver's own leave names
+  /// anybody, and whether it counts is decided from our own row.
+  public func nameSuccessor(groupId: String, groupDid: String, named: String, leftSince: Int64)
+    async throws
+  {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :named WHERE group_id = :groupId AND group_did = \
+          :groupDid AND is_self = 0 AND left_reason = 'LEFT' AND admin_did IS NULL AND left_at >= \
+          :leftSince
+          """,
+        arguments: [
+          "groupId": groupId, "groupDid": groupDid, "named": named, "leftSince": leftSince,
+        ])
+    }
+  }
+
+  /// The members of every group who left before `before`.
+  public func getLeftBefore(_ before: Int64) async throws -> [GroupMemberRecord] {
+    try await database.read { db in
+      try GroupMemberRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM group_members WHERE is_self = 0 AND left_reason = 'LEFT' AND left_at < \
+          :before
+          """,
+        arguments: ["before": before])
     }
   }
 
@@ -372,7 +485,7 @@ public struct GroupMemberStore: Sendable {
     try await database.write { db in
       try db.execute(
         sql: """
-          UPDATE group_members SET left_at = :leftAt, left_reason = :reason WHERE group_id = \
+          UPDATE group_members SET left_at = :leftAt, left_reason = :reason, admin_did = NULL WHERE group_id = \
           :groupId AND group_did = :groupDid AND is_self = 0 AND left_at IS NULL
           """,
         arguments: ["leftAt": leftAt, "reason": reason, "groupId": groupId, "groupDid": groupDid])

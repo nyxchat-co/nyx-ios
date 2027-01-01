@@ -143,7 +143,7 @@ public final class ChatViewModel: BaseViewModel {
   let leaveGroupUseCase: LeaveGroupUseCase
   let removeGroupMemberUseCase: RemoveGroupMemberUseCase
   let renameGroupUseCase: RenameGroupUseCase
-  let observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase
+  let observeGroupAdminUseCase: ObserveGroupAdminUseCase
   let observeUpdateRequired: @Sendable () -> AsyncStream<UpdateRequired?>
   let observeWhistleBusy: @Sendable (String) -> AsyncStream<Int64?>
   let observeOwnPicture: @Sendable () -> AsyncThrowingStream<AttachmentImageRef?, any Error>
@@ -364,7 +364,7 @@ public final class ChatViewModel: BaseViewModel {
     leaveGroupUseCase: LeaveGroupUseCase,
     removeGroupMemberUseCase: RemoveGroupMemberUseCase,
     renameGroupUseCase: RenameGroupUseCase,
-    observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase,
+    observeGroupAdminUseCase: ObserveGroupAdminUseCase,
     getGroupsWeWereRemovedFromUseCase: GetGroupsWeWereRemovedFromUseCase,
     sendAttachmentsUseCase: any UseCase<SendAttachmentsParams, Message>,
     observeWhistleAttachmentSupportUseCase: ObserveWhistleAttachmentSupportUseCase,
@@ -444,7 +444,7 @@ public final class ChatViewModel: BaseViewModel {
     self.leaveGroupUseCase = leaveGroupUseCase
     self.removeGroupMemberUseCase = removeGroupMemberUseCase
     self.renameGroupUseCase = renameGroupUseCase
-    self.observeIsGroupCreatorUseCase = observeIsGroupCreatorUseCase
+    self.observeGroupAdminUseCase = observeGroupAdminUseCase
     self.getGroupsWeWereRemovedFromUseCase = getGroupsWeWereRemovedFromUseCase
     self.sendAttachmentsUseCase = sendAttachmentsUseCase
     self.observeWhistleAttachmentSupportUseCase = observeWhistleAttachmentSupportUseCase

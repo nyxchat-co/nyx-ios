@@ -1,14 +1,14 @@
 import GRDB
 
 /// A row of `group_pending_removals`: nyx-android's `GroupPendingRemovalEntity`, a `group-remove`
-/// that arrived while we did not know who created the group (`docs/protocols/groups.md`, "Leaving
-/// and removal", "Uklanjanje pre nego sto znamo tvorca").
+/// from somebody we do not know to be the group's admin (`docs/protocols/groups.md`, "Leaving and
+/// removal").
 ///
-/// Only the creator may remove a member, so a removal cannot be checked before our own member row
-/// records the creator. It waits here instead of being dropped, because the creator's outbox lets
-/// go of a removal once the frame reaches the socket and never sends it again. When a roster
-/// records the creator, the rows whose `senderDid` is that creator are applied and every other row
-/// is discarded. Nothing here is applied before that.
+/// Only the admin may remove a member, and the admin is who our own member row records. A removal
+/// that arrives while it records nobody, or from another current member, waits here instead of
+/// being dropped, because the sender's outbox lets go of a removal once the frame reaches the
+/// socket and never sends it again. It is applied once our row names its sender as the admin, by a
+/// roster or by the leave of the admin before. Nothing here is applied before that.
 ///
 /// The group repository keeps a bound on them, nyx-android's
 /// `AppConstants.Group.MAX_PENDING_REMOVALS_PER_MEMBER` rows per group from each sender who is a
@@ -27,7 +27,7 @@ public struct GroupPendingRemovalRecord: Decodable, Hashable, Sendable, Fetchabl
   /// The row's key, which SQLite picks on insert while it is 0 (Room's `autoGenerate`).
   public var id: Int64
   public var groupId: String
-  /// The authenticated `from` of the frame: applied only if it turns out to be the creator.
+  /// The authenticated `from` of the frame: applied only if it turns out to be the admin.
   public var senderDid: String
   /// The group DID the frame removes, its `body.did`.
   public var removedDid: String

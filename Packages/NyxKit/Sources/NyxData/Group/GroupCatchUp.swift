@@ -9,7 +9,8 @@ import os
 /// The mediator keeps a frame for 30 days, so a member away for longer has lost the rosters, leaves
 /// and removals of the meantime. The first frame a session opens after such a silence is the sign,
 /// and what is owed is queued in the transaction that opens it: the roster when somebody joined, and
-/// from the group's creator a removal for each member who is gone. Every member may see the same
+/// from the group's admin a removal for each member who is gone
+/// (`GroupMemberStore.takeOurRemovals`). Every member may see the same
 /// frame, so few of a large group answer with the roster, each at a random moment.
 ///
 /// A member who only reads sends nothing, receipts included, so its silence looks the same as an
@@ -19,7 +20,7 @@ import os
 ///
 /// A roster goes to current members only, and this device may itself have missed a removal. So only
 /// a device that cannot have answers: one that joined after its own last absence or restore, or the
-/// creator, who made every removal, unless a restore took them back.
+/// admin, who made every removal, unless a restore took them back.
 public final class GroupCatchUp: GroupCatchUpSchedule {
   static let seenAtKey = "group_frames_seen_at"
   static let completeSinceKey = "group_frames_complete_since"
@@ -34,6 +35,7 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   private let members: GroupMemberStore
   private let rosterOutbox: GroupRosterOutboxStore
   private let removeOutbox: GroupRemoveOutboxStore
+  private let leaveOutbox: GroupLeaveOutboxStore
   private let messages: MessageStore
   private let preferences: any AutoDownloadPreferences
   private let history: any RestoredHistory
@@ -47,13 +49,15 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   /// - Parameter draw: a random number from 0 up to 1.
   public init(
     members: GroupMemberStore, rosterOutbox: GroupRosterOutboxStore,
-    removeOutbox: GroupRemoveOutboxStore, messages: MessageStore,
+    removeOutbox: GroupRemoveOutboxStore, leaveOutbox: GroupLeaveOutboxStore,
+    messages: MessageStore,
     preferences: any AutoDownloadPreferences, history: any RestoredHistory, clock: any NyxClock,
     draw: @escaping @Sendable () -> Double = { .random(in: 0..<1) }
   ) {
     self.members = members
     self.rosterOutbox = rosterOutbox
     self.removeOutbox = removeOutbox
+    self.leaveOutbox = leaveOutbox
     self.messages = messages
     self.preferences = preferences
     self.history = history
@@ -72,8 +76,38 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
       try await rosterOutbox.getAllQueued().map(\.queuedAt)
       + removeOutbox.getAllQueued().map(\.queuedAt)
     let now = clock.currentTimeMillis
-    for at in Set(queued).sorted() where Self.isForLater(at, now: now) { continuation.yield(at) }
+    let forLater = queued.filter { Self.isForLater($0, now: now) }
+    // A held leave may wait longer than a frame queued for later, and is due all the same
+    let held = try await leaveOutbox.getHeldUntil(now: now)
+    for at in Set(forLater + held).sorted() { continuation.yield(at) }
     return stream
+  }
+
+  public func wakeAt(_ at: Int64) {
+    _ = waiting.withLock { $0?.yield(at) }
+  }
+
+  /// `memberDid` said for the first time that they know us, who speak as `ourDid`, as the group's
+  /// admin. Where the group was handed to us they are owed the removals made in it: they may have
+  /// joined through a member who had not applied them, and until now nothing said that their app
+  /// takes a removal from us (`GroupMemberStore.takeOurRemovals`). Runs in the ratchet's
+  /// transaction.
+  func marked(ourDid: String, memberDid: String) async throws {
+    guard let groupId = try await members.findGroupIdByOurDid(ourDid),
+      try await members.wasHandedTo(groupId: groupId, ourGroupDid: ourDid)
+    else { return }
+    let removed = try await members.getRemovedMemberDids(groupId: groupId)
+    if removed.isEmpty { return }
+    let at =
+      clock.currentTimeMillis + Self.minDelay
+      + Int64(draw() * Double(Self.maxDelay - Self.minDelay))
+    try await removeOutbox.enqueue(
+      removed.map {
+        GroupRemoveOutboxRecord(
+          groupId: groupId, removedDid: $0, recipientDid: memberDid, ourGroupDid: ourDid,
+          queuedAt: at)
+      })
+    _ = waiting.withLock { $0?.yield(at) }
   }
 
   /// A frame of `memberDid` to `ourDid` opened, the first one since `previousAt`. Runs in the
@@ -127,14 +161,20 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
     if !creator, draw() * Double(current.count) >= Double(AppConstants.Group.catchUpHelpers) {
       rosterOwed = false
     }
-    guard rosterOwed || (creator && !gone.isEmpty) else { return }
+    var tellsRemovals = creator && !gone.isEmpty
+    if tellsRemovals {
+      tellsRemovals = try await !members.takeOurRemovals(
+        groupId: groupId, ourGroupDid: ours.groupDid, dids: [memberDid]
+      ).isEmpty
+    }
+    guard rosterOwed || tellsRemovals else { return }
 
     let at = now + Self.minDelay + Int64(draw() * Double(Self.maxDelay - Self.minDelay))
     if rosterOwed {
       try await rosterOutbox.enqueueIfAbsent(
         GroupRosterOutboxRecord(groupId: groupId, recipientDid: memberDid, queuedAt: at))
     }
-    if creator {
+    if tellsRemovals {
       try await removeOutbox.enqueue(
         gone.map {
           GroupRemoveOutboxRecord(

@@ -46,7 +46,7 @@ struct SystemLineTextTests {
         == L10n.string(.chatTimerOffUnknown))
   }
 
-  @Test("a member line says who joined, left or was removed, and by whom")
+  @Test("a member line says who joined, left, was removed and by whom, or is the admin now")
   func memberSentences() {
     let rows:
       [(line: SystemLine, byName: String?, byOwn: Bool, memberName: String, expected: String)] = [
@@ -65,6 +65,14 @@ struct SystemLineTextTests {
         (
           .memberChanged(event: .removed, memberDid: "did:a", byDid: "did:b"), "Bob", false,
           "Alice", "Bob removed Alice from the group."
+        ),
+        (
+          .memberChanged(event: .admin, memberDid: "did:a", byDid: nil), nil, false, "Alice",
+          "Alice is now the admin."
+        ),
+        (
+          .memberChanged(event: .admin, memberDid: "did:me", byDid: nil), nil, true, "Me",
+          "You are now the admin."
         ),
       ]
     for row in rows {

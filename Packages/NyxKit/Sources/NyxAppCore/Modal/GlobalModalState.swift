@@ -79,6 +79,9 @@ public struct CreateGroupModalState: Sendable, Hashable {
   public var pictureJpeg: Data?
   public var isLoading = false
   public var error: L10nKey?
+  /// The group whose members the new one starts with, our contacts among them, or nil for any new
+  /// group.
+  public var sameMembersAs: String?
 
   public init() {}
 }

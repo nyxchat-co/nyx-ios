@@ -90,6 +90,7 @@ struct DestinationView: View {
             routes.torForAll()
           },
           viewerRequests: shell.viewerChatRequests,
+          onNewGroup: { shell.createGroup(name: $0, sameMembersAs: $1) },
           onEvent: { event in
             guard case .openSubscription(let reason) = event else {
               send(ScreenNavigation.chat(event))
@@ -239,8 +240,10 @@ struct DestinationView: View {
       } else {
         unavailable
       }
-    case .groupMembers(let groupId):
-      if let viewModel = shell.groupMembersViewModel(entry, groupId: groupId) {
+    case .groupMembers(let groupId, let sameMembersAs):
+      if let viewModel = shell.groupMembersViewModel(
+        entry, groupId: groupId, sameMembersAs: sameMembersAs)
+      {
         GroupMembersScreen(
           viewModel: viewModel, onEvent: { send(ScreenNavigation.groupMembers($0)) })
       } else {

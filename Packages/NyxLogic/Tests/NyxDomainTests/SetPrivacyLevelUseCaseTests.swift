@@ -356,7 +356,7 @@ private final class LevelSyncLog: SyncRecording {
   func chatDeleted(conversationId: String) async {}
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async {}
   func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async {}
-  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {}
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?, successor: String?) async {}
   func queuedLeaves() async throws -> [QueuedLeave] { [] }
   func rosterSent(groupId: String, envelope: String) async {}
   func flushChat(_ conversationId: String) async {}

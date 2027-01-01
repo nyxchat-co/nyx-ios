@@ -74,8 +74,9 @@ final class RecordingSync: SyncRecording {
     add("left \(groupId) erase=\(erase) \(heard?.id ?? "-")")
   }
 
-  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
-    add("leaving \(groupId) erase=\(erase) \(heard?.id ?? "-")")
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?, successor: String?) async {
+    let heir = successor.map { " to=\($0)" } ?? ""
+    add("leaving \(groupId) erase=\(erase) \(heard?.id ?? "-")\(heir)")
     await whileLeaving.withLock { $0 }?()
   }
 

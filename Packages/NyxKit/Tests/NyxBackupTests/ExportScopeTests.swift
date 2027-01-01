@@ -80,7 +80,7 @@ final class ExportScopeTests {
     // The exported schema of the newest version is what the database builds, so a new entity shows
     // up here
     let root = try JSONObject(
-      parsing: String(decoding: Fixtures.data("room_36.json"), as: UTF8.self))
+      parsing: String(decoding: Fixtures.data("room_37.json"), as: UTF8.self))
     let entities = try #require(root.optJSONObject("database")?.optJSONArray("entities"))
     let inSchema = Set(
       try (0..<entities.count).map { index in

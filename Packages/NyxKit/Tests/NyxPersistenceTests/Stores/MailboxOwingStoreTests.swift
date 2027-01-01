@@ -10,6 +10,9 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct MailboxOwingStoreTests {
   static let box = "did:peer:2.EzBox"
+  /// A queued leave of a member who names nobody: the columns a row needs.
+  private static let leaveRow =
+    "INSERT INTO group_leave_outbox (group_id, recipient_did, our_group_did, queued_at, erase)"
   private static let other = "did:peer:2.EzOtherBox"
 
   private let storage: StoreDatabase
@@ -39,7 +42,7 @@ struct MailboxOwingStoreTests {
   /// What the person did at `at`, in the chat of the first mailbox or from its DID.
   static let acts: [@Sendable (_ at: Int) -> String] = [
     { "INSERT INTO chat_delete_outbox VALUES ('\(box)', 'peer', \($0))" },
-    { "INSERT INTO group_leave_outbox VALUES ('g', 'peer', '\(box)', \($0), 0)" },
+    { "\(leaveRow) VALUES ('g', 'peer', '\(box)', \($0), 0)" },
     { "INSERT INTO group_remove_outbox VALUES ('g', 'gone', 'peer', '\(box)', \($0))" },
     { "INSERT INTO group_invite_answer_outbox VALUES ('g', 'n', 'inviter', '\(box)', 'p', \($0))" },
     { "INSERT INTO group_roster_outbox VALUES ('chat-1', 'peer', \($0))" },
@@ -108,7 +111,7 @@ struct MailboxOwingStoreTests {
 
   @Test("a leave that waits for its time makes its mailbox owe from that time")
   func delayedLeaveOwesAtItsTime() async throws {
-    try await write("INSERT INTO group_leave_outbox VALUES ('g', 'peer', '\(Self.box)', 50, 0)")
+    try await write("\(Self.leaveRow) VALUES ('g', 'peer', '\(Self.box)', 50, 0)")
     try await write("INSERT INTO group_leave_delay VALUES ('g', '\(Self.box)', 500)")
 
     #expect(try await store.owing(now: 499) == [])

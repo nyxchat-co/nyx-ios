@@ -56,6 +56,11 @@ public final class GroupMembersViewModel: BaseViewModel {
   /// The group the picker invites to: Android's `groupId` navigation argument (`ARG_GROUP_ID`).
   public let groupId: String
 
+  /// For a new group with another's members: that group, whose members we have a chat with start out
+  /// picked.
+  private let sameMembersAs: String?
+  private let getGroupMembersUseCase: GetGroupMembersUseCase?
+
   private let getConversationsUseCase:
     any NoParamsUseCase<AsyncThrowingStream<[Conversation], any Error>>
   private let getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase
@@ -76,6 +81,8 @@ public final class GroupMembersViewModel: BaseViewModel {
   /// `savedState` restores the query and the selection of this picker; a new one by default.
   public init(
     groupId: String,
+    sameMembersAs: String? = nil,
+    getGroupMembersUseCase: GetGroupMembersUseCase? = nil,
     getConversationsUseCase: any NoParamsUseCase<AsyncThrowingStream<[Conversation], any Error>>,
     getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase,
     sendGroupInviteUseCase: SendGroupInviteUseCase,
@@ -84,6 +91,8 @@ public final class GroupMembersViewModel: BaseViewModel {
     spread: @escaping @Sendable ([String]) async -> Void = { _ in }
   ) {
     self.groupId = groupId
+    self.sameMembersAs = sameMembersAs
+    self.getGroupMembersUseCase = getGroupMembersUseCase
     self.getConversationsUseCase = getConversationsUseCase
     self.getGroupInviteStandingUseCase = getGroupInviteStandingUseCase
     self.sendGroupInviteUseCase = sendGroupInviteUseCase
@@ -92,7 +101,8 @@ public final class GroupMembersViewModel: BaseViewModel {
     state = GroupMembersUiState(
       groupId: groupId,
       searchQuery: savedState.searchQuery ?? "",
-      selectedDids: Set(savedState.selectedDids ?? []))
+      selectedDids: Set(savedState.selectedDids ?? []),
+      contactsOnly: sameMembersAs != nil)
     super.init(logCategory: .groups, globalErrorHandler: globalErrorHandler)
   }
 
@@ -124,7 +134,7 @@ public final class GroupMembersViewModel: BaseViewModel {
     candidatesJob = launchWithErrorHandling(showGlobalBanner: false) { [self] in
       do {
         try await refreshInviteStanding()
-        try await collectCandidates()
+        try await collectCandidates(startingWith: chatsToStartWith())
       } catch is CancellationError {
         // Expected when a retry supersedes this collection
         throw CancellationError()
@@ -160,12 +170,38 @@ public final class GroupMembersViewModel: BaseViewModel {
     state.removedDids = standing.removedPairwiseDids
   }
 
-  private func collectCandidates() async throws {
+  /// Our chats with the members of `sameMembersAs`, picked once: empty for any other picker, and
+  /// once a selection was made, so that somebody the person unpicked stays unpicked.
+  private func chatsToStartWith() async throws -> Set<CodeUnitKey> {
+    guard let sameMembersAs, savedState.selectedDids == nil, let getGroupMembersUseCase else {
+      return []
+    }
+    do {
+      for try await members in getGroupMembersUseCase(groupId: sameMembersAs) {
+        return Set(members.compactMap { $0.chatId.map(CodeUnitKey.init) })
+      }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      // The type only, as above: the person picks by hand
+      log.warning("Could not load the members to start with: \(errorTypeName(error))")
+    }
+    return []
+  }
+
+  private func collectCandidates(startingWith: Set<CodeUnitKey>) async throws {
+    var toPick = startingWith
     do {
       for try await conversations in try await getConversationsUseCase() {
         try Task.checkCancellation()
         let candidates = conversations.compactMap(Self.candidate(of:))
         let known = Set(candidates.map { CodeUnitKey($0.pairwiseDid) })
+        let picked = candidates.filter { toPick.contains(CodeUnitKey($0.conversationId)) }
+          .map(\.pairwiseDid)
+        if !picked.isEmpty {
+          toPick = []
+          savedState.selectedDids = picked
+        }
         let current = state
         state.isLoading = false
         state.loadFailed = false
@@ -173,7 +209,7 @@ public final class GroupMembersViewModel: BaseViewModel {
         // Drop selections whose conversation disappeared while we were away, anyone who has
         // since been invited from another device, anyone we know is already in the group, and
         // anyone only the creator may invite back.
-        state.selectedDids = current.selectedDids.filter {
+        state.selectedDids = current.selectedDids.union(picked).filter {
           known.contains(CodeUnitKey($0)) && current.isPickable($0)
         }
       }

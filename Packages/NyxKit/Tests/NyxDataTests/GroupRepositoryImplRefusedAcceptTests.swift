@@ -255,7 +255,8 @@ struct GroupRepositoryImplRefusedAcceptTests {
           body: jsonObject(["group_id": Self.g1, "did": Self.bob])))
     } else {
       _ = try groupSuccess(
-        await inviter.repository.leaveGroup(groupId: Self.g1, eraseMine: false, heard: nil))
+        await inviter.repository.leaveGroup(
+          groupId: Self.g1, eraseMine: false, heard: nil, successor: nil))
     }
     inviter.webSocket.connected = true
     try await inviter.sweep()
@@ -280,7 +281,8 @@ struct GroupRepositoryImplRefusedAcceptTests {
     try await moving.handle(accept(from: Self.erin))
 
     _ = try groupSuccess(
-      await moving.repository.leaveGroup(groupId: Self.g1, eraseMine: false, heard: nil))
+      await moving.repository.leaveGroup(
+        groupId: Self.g1, eraseMine: false, heard: nil, successor: nil))
     moving.webSocket.connected = true
     try await moving.sweep()
 
@@ -312,7 +314,8 @@ struct GroupRepositoryImplRefusedAcceptTests {
           body: jsonObject(["group_id": Self.g1, "did": Self.bob])))
     } else {
       _ = try groupSuccess(
-        await inviter.repository.leaveGroup(groupId: Self.g1, eraseMine: false, heard: nil))
+        await inviter.repository.leaveGroup(
+          groupId: Self.g1, eraseMine: false, heard: nil, successor: nil))
     }
     // The accept comes later than the end: by the clock too
     inviter.clock.advance(by: .seconds(1))

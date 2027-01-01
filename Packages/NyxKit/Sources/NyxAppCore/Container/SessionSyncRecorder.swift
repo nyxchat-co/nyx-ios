@@ -51,8 +51,8 @@ struct SessionSyncRecorder: SyncRecording {
     try await target().groupLeft(groupId: groupId, erase: erase, heard: heard)
   }
 
-  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
-    await target().leaving(groupId: groupId, erase: erase, heard: heard)
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?, successor: String?) async {
+    await target().leaving(groupId: groupId, erase: erase, heard: heard, successor: successor)
   }
 
   func queuedLeaves() async throws -> [QueuedLeave] {

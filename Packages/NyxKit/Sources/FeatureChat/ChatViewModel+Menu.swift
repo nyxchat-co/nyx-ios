@@ -61,15 +61,15 @@ extension ChatViewModel {
     // and removal"). Both say no for a one-to-one chat, which has no member rows.
     launchWithErrorHandling { [self] in
       do {
-        for try await isCreator in observeIsGroupCreatorUseCase(groupId: conversationId) {
+        for try await admin in observeGroupAdminUseCase(groupId: conversationId) {
           try Task.checkCancellation()
-          state.isGroupCreator = isCreator
+          state.groupAdmin = admin
         }
       } catch is CancellationError {
         throw CancellationError()
       } catch {
-        log.warning("Group creator stream failed: \(errorTypeName(error))")
-        state.isGroupCreator = false
+        log.warning("Group admin stream failed: \(errorTypeName(error))")
+        state.groupAdmin = GroupAdmin()
       }
     }
     launchWithErrorHandling { [self] in
@@ -296,6 +296,21 @@ extension ChatViewModel {
 
   public func onLeaveGroupDismissed() {
     state.showLeaveGroupConfirmation = false
+    state.chosenSuccessorDid = nil
+  }
+
+  /// The admin's leave sheet or delete dialog: `memberGroupDid` takes over.
+  public func onSuccessorChosen(_ memberGroupDid: String) {
+    state.chosenSuccessorDid = memberGroupDid
+  }
+
+  /// "New group with the same members", from the member sheet of a group that has no admin: closes
+  /// the sheet and answers the name the new group starts with, or nil where it is not offered.
+  /// Nothing goes to the old group.
+  public func onNewGroupWithSameMembers() -> String? {
+    state.showMembersSheet = false
+    guard !KotlinText.isBlank(conversationId), state.groupAdmin.isGone else { return nil }
+    return state.conversation?.name ?? ""
   }
 
   /// Leaves the group: the conversation becomes CLOSED and the other members are told.
@@ -305,13 +320,18 @@ extension ChatViewModel {
   /// toast is the acknowledgement. A failure is announced too, so nobody believes they left a group
   /// that still delivers to them.
   public func onLeaveGroupConfirmed() {
+    // Read before the sheet closes: what it showed as picked is what leaves
+    let asAdmin = state.leaveAsAdmin
     state.showLeaveGroupConfirmation = false
+    state.chosenSuccessorDid = nil
+    if asAdmin == .onMainDevice { return }
 
     guard !KotlinText.isBlank(conversationId), state.canLeaveGroup else { return }
 
     state.isLeavingGroup = true
     launchWithErrorHandling { [self] in
-      let result = await leaveGroupUseCase(groupId: conversationId)
+      let result = await leaveGroupUseCase(
+        groupId: conversationId, successor: asAdmin?.choice?.chosen)
       state.isLeavingGroup = false
       if case .success = result {
         messageSource.send(.groupLeftToast)
@@ -425,6 +445,7 @@ extension ChatViewModel {
 
   public func onDeleteConfirmationDismissed() {
     state.showDeleteConfirmation = false
+    state.chosenSuccessorDid = nil
   }
 
   /// Deleting the conversation we are looking at leaves nothing to show, so a successful delete
@@ -434,6 +455,9 @@ extension ChatViewModel {
   /// A whistle whose organisation cannot be reached for `alsoOnOtherSide` deletes nothing and offers
   /// a retry, or a delete on this phone only.
   public func onDeleteConfirmed(alsoOnOtherSide: Bool = false) {
+    // Who takes over a group we are the admin of, as the dialog showed it
+    let successor = state.leaveAsAdmin?.choice?.chosen
+    state.chosenSuccessorDid = nil
     state.showChatMenu = false
     state.showDeleteConfirmation = false
     state.showDeleteUnreachable = false
@@ -447,13 +471,18 @@ extension ChatViewModel {
       defer { state.showDeleteProgress = false }
       // The use case runs the delete in a task of its own, which leaving the screen does not
       // cancel between the frame to the organisation and the local erase
-      switch try await deleteConversationUseCase(conversationId, forEveryone: alsoOnOtherSide) {
+      let params = DeleteConversationUseCase.Params(
+        conversationId: conversationId, forEveryone: alsoOnOtherSide, successor: successor)
+      switch try await deleteConversationUseCase(params) {
       case .success:
         if alsoOnOtherSide, let name = state.conversation?.displayName { onDeleteAsked(name) }
         eventSource.send(.navigateBack)
       case .unreachable:
         deleting = false
         state.showDeleteUnreachable = true
+      case .adminOnMainDevice:
+        deleting = false
+        messageSource.send(.groupLeaveOnMain)
       case .error(let errorType):
         deleting = false
         log.warning("Failed to delete conversation: \(errorType)")

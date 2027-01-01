@@ -185,7 +185,10 @@ extension SessionContainer {
         ratchet: { [unowned self] in ratchetService }, progress: joinProgress,
         rootMover: LinkedRootMove(
           store: deviceStore, conversations: conversationStore, messages: messageStore,
-          groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock),
+          groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock,
+          settleAdmin: { [unowned self] groupId in
+            await groupRepository.settleAdmin(groupId: groupId)
+          }),
         marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin,
         firstWrites: firstWriteWait)
     }

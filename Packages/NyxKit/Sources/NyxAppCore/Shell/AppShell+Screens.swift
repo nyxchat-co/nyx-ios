@@ -543,6 +543,7 @@ extension AppShell {
       deleteConversation: deleteConversation(session),
       closeWhistle: { await closeWhistle(conversationId: $0) },
       change: ChangeConversationsUseCase(messageRepository: session.messageRepository),
+      askSuccessor: AskSuccessorUseCase(groupRepository: session.groupRepository),
       isHiddenCodeSet: IsHiddenCodeSetUseCase(hiddenCodes: session.hiddenCodeRepository),
       setHiddenCode: SetHiddenCodeUseCase(hiddenCodes: session.hiddenCodeRepository),
       matchHiddenCode: MatchHiddenCodeUseCase(hiddenCodes: session.hiddenCodeRepository),

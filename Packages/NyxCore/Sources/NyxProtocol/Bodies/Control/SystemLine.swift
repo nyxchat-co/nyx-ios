@@ -61,11 +61,11 @@ public enum SystemLine: Sendable, Hashable, CustomStringConvertible {
 
 /// What happened to the member a `SystemLine.memberChanged` is about.
 public enum MemberEvent: String, Sendable, Hashable {
-  case joined, left, removed
+  case joined, left, removed, admin
 }
 
 /// Writes and reads the `content` of a `SYSTEM` message: `{"k":"timer","secs":int,"by":"did"?}` or
-/// `{"k":"member","ev":"joined"|"left"|"removed","did":"did","by":"did"?}`,
+/// `{"k":"member","ev":"joined"|"left"|"removed"|"admin","did":"did","by":"did"?}`,
 /// `{"k":"name","did":"did","was":"name","now":"name"}`, `{"k":"gname","by":"did","now":"name"}`,
 /// `{"k":"gpic","by":"did"}` or `{"k":"restored","did":"did"}`.
 public enum SystemLineCodec {

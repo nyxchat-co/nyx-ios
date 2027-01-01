@@ -50,6 +50,9 @@ struct GroupMemberRowModel: Hashable, Identifiable {
 /// "Leaving and removal"). Nobody else's list carries it. The same holds for the group name row,
 /// which edits the name in place and hands the new one to `onRenameGroup`: only the creator's sheet
 /// is given it.
+///
+/// With `hasNoAdmin` the sheet says that the group has none, and `onNewGroupWithSameMembers` offers a
+/// new group instead.
 struct GroupMembersSheet: View {
   /// The id of the group, which colours its generated avatar.
   let groupId: String
@@ -62,6 +65,8 @@ struct GroupMembersSheet: View {
   var groupPicture: AttachmentImageRef?
   var onGroupPicture: ((Data) -> Void)?
   var onRemoveGroupPicture: (() -> Void)?
+  var hasNoAdmin = false
+  var onNewGroupWithSameMembers: (() -> Void)?
 
   var body: some View {
     BottomSheetModal(title: L10n.string(.groupMembersTitle), onDismiss: onDismiss, scrolls: false) {
@@ -69,7 +74,8 @@ struct GroupMembersSheet: View {
         groupId: groupId, members: members, onAddMembersClick: onAddMembersClick,
         onRemoveMemberClick: onRemoveMemberClick, groupName: groupName,
         onRenameGroup: onRenameGroup, groupPicture: groupPicture, onGroupPicture: onGroupPicture,
-        onRemoveGroupPicture: onRemoveGroupPicture)
+        onRemoveGroupPicture: onRemoveGroupPicture, hasNoAdmin: hasNoAdmin,
+        onNewGroupWithSameMembers: onNewGroupWithSameMembers)
     }
   }
 }
@@ -85,11 +91,20 @@ struct GroupMembersSheetContent: View {
   var groupPicture: AttachmentImageRef?
   var onGroupPicture: ((Data) -> Void)?
   var onRemoveGroupPicture: (() -> Void)?
+  var hasNoAdmin = false
+  var onNewGroupWithSameMembers: (() -> Void)?
 
   @Environment(\.nyxTheme) private var theme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
+      if hasNoAdmin {
+        Text(L10n.string(.groupNoAdmin))
+          .nyxTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colorScheme.onSurface.copy(alpha: 0.6))
+          .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
+          .padding(.vertical, NyxDimensions.spacingSmall)
+      }
       if let onRenameGroup {
         GroupNameRow(name: groupName, onRename: onRenameGroup)
       }
@@ -120,7 +135,10 @@ struct GroupMembersSheetContent: View {
       }
 
       if let onAddMembersClick {
-        AddMembersRow(onClick: onAddMembersClick)
+        ActionRow(label: L10n.string(.groupMembersAdd), onClick: onAddMembersClick)
+      }
+      if let onNewGroupWithSameMembers {
+        ActionRow(label: L10n.string(.groupSameMembers), onClick: onNewGroupWithSameMembers)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -269,7 +287,9 @@ private struct MemberRow: View {
   }
 }
 
-private struct AddMembersRow: View {
+/// A thing to do with the people of the group, under their list.
+private struct ActionRow: View {
+  let label: String
   let onClick: () -> Void
 
   @Environment(\.nyxTheme) private var theme
@@ -278,7 +298,7 @@ private struct AddMembersRow: View {
     Button(action: onClick) {
       HStack(spacing: NyxDimensions.listItemSpacing) {
         NyxIconView(icon: .userPlus)
-        Text(L10n.string(.groupMembersAdd))
+        Text(label)
           .nyxTextStyle(NyxTypography.titleMedium)
         Spacer(minLength: 0)
       }

@@ -221,8 +221,12 @@ extension GroupRepositoryImpl {
       // Mirror the roster onto the conversation so the chat screen can name senders
       try await updateConversationParticipants(groupId: groupId)
 
-      let closedBy =
-        creatorRecorded ? try await settlePendingRemovals(groupId: groupId, at: now) : nil
+      // The admin this roster names, or a member it adds, may already be named by a leave applied
+      // before it
+      var closedBy = try await resolveAdmin(groupId: groupId, at: now, lineAt: receivedAt ?? now)
+      if closedBy == nil, creatorRecorded {
+        closedBy = try await settlePendingRemovals(groupId: groupId, at: now)
+      }
       for did in joinedAfterUs {
         guard let row = try await groupMemberStore.getMember(groupId: groupId, groupDid: did),
           row.leftAt == nil
@@ -272,8 +276,9 @@ extension GroupRepositoryImpl {
   /// have: when the roster comes from the member whose invite we accepted (`ourRow`'s
   /// `added_by_did`), the one whose invite would have carried `admin_did`. That covers an invite
   /// from an older client, or from an inviter who did not know the creator yet, and a group joined
-  /// before the creator was recorded at all. A creator already recorded is never replaced, and the
-  /// entry has to name exactly one current member of the group other than us.
+  /// before the creator was recorded at all. A creator already recorded is replaced only by their
+  /// own leave (`resolveAdmin`), and the entry has to name exactly one member of the group other
+  /// than us, here or gone by leaving.
   ///
   /// - Returns: whether the creator was recorded now.
   private func fillCreatorFromRoster(
@@ -290,7 +295,12 @@ extension GroupRepositoryImpl {
     let creatorDid = creatorDids[0]
     guard let creator = try await groupMemberStore.getMember(groupId: groupId, groupDid: creatorDid)
     else { return false }
-    if creator.isSelf || creator.leftAt != nil { return false }
+    // One who has left since is recorded too: their leave may name who took over (`resolveAdmin`)
+    if creator.isSelf
+      || (creator.leftAt != nil && creator.leftReason != GroupMemberLeftReason.left.rawValue)
+    {
+      return false
+    }
     if try await groupMemberStore.fillAdminDid(groupId: groupId, adminDid: creatorDid) == 0 {
       return false
     }

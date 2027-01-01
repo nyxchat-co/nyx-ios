@@ -155,14 +155,16 @@ struct GroupRepositoryImplOwnLeaveTests {
     harness.repository.setSyncRecorder(sync)
 
     let old = await harness.repository.leaveGroup(
-      groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "old", at: joinedAt - 1))
+      groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "old", at: joinedAt - 1),
+      successor: nil)
     #expect(try groupFailure(old).cause is GroupFailure)
     #expect(sync.calls.isEmpty)
     #expect(try await harness.conversations.getConversationById(Self.groupID)?.status == "ACTIVE")
 
     _ = try groupSuccess(
       await harness.repository.leaveGroup(
-        groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "new", at: joinedAt)))
+        groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "new", at: joinedAt),
+        successor: nil))
   }
 
   @Test("should finish a leave the app died in, and none of an earlier membership")

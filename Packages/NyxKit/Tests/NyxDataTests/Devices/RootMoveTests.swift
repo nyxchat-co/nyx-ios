@@ -97,11 +97,13 @@ struct RootMoveTests {
 
   // MARK: - A linked device
 
-  private func linkedMove() -> LinkedRootMove {
+  private func linkedMove(
+    settleAdmin: @escaping @Sendable (String) async -> Void = { _ in }
+  ) -> LinkedRootMove {
     LinkedRootMove(
       store: db.deviceStore, conversations: db.conversations, messages: db.messages,
       groupMembers: db.groupMembers, transaction: GRDBTransactionRunner(database: db.database),
-      rosterLock: AsyncLock())
+      rosterLock: AsyncLock(), settleAdmin: settleAdmin)
   }
 
   private func givenOurDirectChat() async throws {
@@ -152,8 +154,11 @@ struct RootMoveTests {
       _ = try await db.groupMembers.insertMember(member)
     }
 
-    try await linkedMove().move(old: Self.old, new: Self.new)
+    let settled = OSAllocatedUnfairLock(initialState: [String]())
+    try await linkedMove(settleAdmin: { id in settled.withLock { $0.append(id) } })
+      .move(old: Self.old, new: Self.new)
 
+    #expect(settled.withLock { $0 } == ["g1"])
     #expect(try await db.groupMembers.getOurGroupDid(groupId: "g1") == Self.new)
     let rows = try await db.groupMembers.findAllRowsByGroupDid(Self.new)
     #expect(rows.count == 1 && rows[0].isSelf)

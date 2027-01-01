@@ -44,13 +44,12 @@ public protocol GroupRepository: Sendable {
   /// group. A contact whose chat is hidden is left out.
   func getMemberNicknames() async throws -> [String: String]
 
-  /// Whether we created `groupId` (`docs/protocols/groups.md`, "Leaving and removal"): our own
-  /// member row records our group DID there as the creator's. False while we are not in the group,
-  /// and in a group we joined. Only the creator may remove a member (`removeMember`).
+  /// Who administers `groupId` (`docs/protocols/groups.md`, "Handing the group over"). Only the
+  /// admin may remove a member (`removeMember`) or change the group's name and picture.
   ///
   /// Cold: each stream reads the store when it is iterated and yields again on every change,
   /// until the caller stops iterating.
-  func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error>
+  func observeGroupAdmin(groupId: String) -> AsyncThrowingStream<GroupAdmin, any Error>
 
   /// The groups whose creator removed us, or that never took us in after inviting us, and that we
   /// have not joined and left again since (`docs/protocols/groups.md`, "Leaving and removal"). A
@@ -342,8 +341,15 @@ public protocol GroupRepository: Sendable {
   ///   failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "left" line; nil takes
   /// our clock.
-  func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
-    -> AppResult<GroupLeaveOutcome>
+  ///
+  /// `successorDid` is who the leaver names as the next admin, which hands the group on when the
+  /// leaver is who our row records (`docs/protocols/groups.md`, "Handing the group over"). With
+  /// `fromLinkedDevice` the leave came from a linked device of theirs, which names nobody: the
+  /// admin's session is then kept for the word of their own phone.
+  func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64?, successorDid: String?,
+    fromLinkedDevice: Bool
+  ) async -> AppResult<GroupLeaveOutcome>
 
   /// Records a `group-refused` (`docs/protocols/groups.md`, "A refused accept"):
   /// `senderGroupDid`, which the caller has checked Navia authenticated, says that it did not take
@@ -390,7 +396,7 @@ public protocol GroupRepository: Sendable {
   /// same checks and writes, with reason `left`.
   func recordMemberRemoved(
     groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
-    left: Bool
+    left: Bool, deliveredAt: Int64?
   ) async -> AppResult<GroupRemoveOutcome>
 
   /// Removes `memberGroupDid` from `groupId` as the group's creator, and tells every member
@@ -471,7 +477,7 @@ public protocol GroupRepository: Sendable {
   /// The transaction also owes the leave to our other devices (`SyncRecording`). `heard` is the
   /// leave of one of them; one from before we joined is refused, since it meant a membership that
   /// is over.
-  func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
+  func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?, successor: String?) async
     -> AppResult<GroupFanOutResult>
 
   /// Groups we left whose `group-leave` is still owed to at least one member, oldest queue first.
@@ -518,6 +524,10 @@ public protocol GroupRepository: Sendable {
   /// mailbox's link has authenticated, `ourDid` being its DID; with nil, every other group is.
   func finishLeaves(from ourDid: String?) async
 
+  /// Looks again for the admin of every group whose admin is somebody else, and hands it on where
+  /// one who left has named a member who is here.
+  func settleAdmins() async
+
   /// Groups whose roster is still queued for at least one recipient, oldest queue first.
   func getGroupsWithPendingRoster() async throws -> [String]
 
@@ -542,10 +552,10 @@ extension GroupRepository {
   }
 
   /// The leave the person made on this device.
-  public func leaveGroup(groupId: String, eraseMine: Bool = false) async
+  public func leaveGroup(groupId: String, eraseMine: Bool = false, successor: String? = nil) async
     -> AppResult<GroupFanOutResult>
   {
-    await leaveGroup(groupId: groupId, eraseMine: eraseMine, heard: nil)
+    await leaveGroup(groupId: groupId, eraseMine: eraseMine, heard: nil, successor: successor)
   }
 
   /// `markInviteAccepted(nonce:accepterGroupDid:accepterName:accepterPairwiseDid:)` for an accept
@@ -581,21 +591,25 @@ extension GroupRepository {
       own: false)
   }
 
-  /// `recordMemberLeft(groupId:memberGroupDid:receivedAt:)` stamped by our own clock.
-  public func recordMemberLeft(groupId: String, memberGroupDid: String) async
-    -> AppResult<GroupLeaveOutcome>
-  {
-    await recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: nil)
+  /// A leave that names nobody, from the leaver's own phone, stamped by our own clock unless
+  /// `receivedAt` is given.
+  public func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64? = nil
+  ) async -> AppResult<GroupLeaveOutcome> {
+    await recordMemberLeft(
+      groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: receivedAt, successorDid: nil,
+      fromLinkedDevice: false)
   }
 
-  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:)` for a removal,
-  /// stamped by our own clock unless `receivedAt` is given.
+  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:deliveredAt:)` for
+  /// a removal that did not just arrive, stamped by our own clock unless `receivedAt` is given.
   public func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil,
+    left: Bool = false
   ) async -> AppResult<GroupRemoveOutcome> {
     await recordMemberRemoved(
       groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid,
-      receivedAt: receivedAt, left: false)
+      receivedAt: receivedAt, left: left, deliveredAt: nil)
   }
 }
 
