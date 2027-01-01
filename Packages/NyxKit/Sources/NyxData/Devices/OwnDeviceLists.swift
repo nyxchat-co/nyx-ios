@@ -15,7 +15,8 @@ import NyxProtocol
 ///
 /// A root that moves to a new DID with `did-rebind` gets a fresh list under the new root
 /// (`listFor`), and the devices follow it once the chat has moved (`moved`, `settle`). The move is
-/// noted, so a device DID reported under the old root later is filed under the new one.
+/// noted, so a device DID reported under the old root later is filed under the new one. No device
+/// follows from a root that is no mailbox onto a mailbox: it has no DID in the chat from then on.
 ///
 /// Only the main device calls this: it is the one device that holds the keys of the roots.
 public struct OwnDeviceLists: RebindLists {
@@ -28,6 +29,9 @@ public struct OwnDeviceLists: RebindLists {
   /// Whether `did` is already in use on this device as a conversation DID.
   public typealias UsedLocally = @Sendable (_ did: String) async throws -> Bool
 
+  /// Whether `did` is a mailbox of ours. A store that cannot be read throws.
+  public typealias IsMailbox = @Sendable (_ did: String) async throws -> Bool
+
   private let store: DeviceStore
   private let roots: OwnRoots
   private let signer: any ListSigner
@@ -39,6 +43,7 @@ public struct OwnDeviceLists: RebindLists {
   private let spares: SpareSource
   private let usedLocally: UsedLocally
   private let forgetDevice: @Sendable (String) async throws -> Void
+  private let isMailbox: IsMailbox
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
 
@@ -47,6 +52,7 @@ public struct OwnDeviceLists: RebindLists {
     oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
     spares: @escaping SpareSource, usedLocally: @escaping UsedLocally,
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
+    isMailbox: @escaping IsMailbox,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     clock: any NyxClock = SystemClock()
   ) {
@@ -59,6 +65,7 @@ public struct OwnDeviceLists: RebindLists {
     self.spares = spares
     self.usedLocally = usedLocally
     self.forgetDevice = forgetDevice
+    self.isMailbox = isMailbox
     self.clock = clock
   }
 
@@ -123,7 +130,9 @@ public struct OwnDeviceLists: RebindLists {
   /// taken again. The roots that changed are returned.
   @discardableResult
   public func withdraw(ownDeviceId: String) async throws -> [String] {
-    let gone = try await store.devices(ownedBy: ownDeviceId)
+    // Retired rows too: a removal that ended part way left them out of the table's list but maybe
+    // not out of the signed one
+    let gone = try await store.everyDevice(ownedBy: ownDeviceId)
     var changed: [String] = []
     for row in gone {
       // Before the row is retired: a run that stops in between finds it and forgets it again
@@ -131,9 +140,11 @@ public struct OwnDeviceLists: RebindLists {
       try await store.retire(row.deviceDid, now: clock.currentTimeMillis)
       // A frame of it taken between the two would have pinned it anew
       try await forgetDevice(row.deviceDid)
-      guard let list = try await sign(root: row.rootDid) else { continue }
+      // A root with no chat is told to nobody, and its keys may be gone: it is not signed
+      guard let chat = try await roots.of(row.rootDid),
+        let list = try await sign(root: row.rootDid)
+      else { continue }
       changed.append(row.rootDid)
-      guard let chat = try await roots.of(row.rootDid) else { continue }
       for recipient in try await recipients(of: chat.peers) {
         try await oweList(
           chat.conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
@@ -157,17 +168,30 @@ public struct OwnDeviceLists: RebindLists {
 
   /// The list that goes with the `did-rebind` from `old` to `new`. The new root has no list yet,
   /// so it starts at a version of its own, which also keeps the old and the new root from being
-  /// matched by number. Signed once and kept: every repeat of the rebind carries the same bytes.
+  /// matched by number. Signed once and kept: every repeat of the rebind carries the same bytes,
+  /// until the devices it names are no longer the ones there are.
   public func listFor(old: String, new: String) async throws -> Data? {
-    if let list = try await store.list(root: new), list.own { return list.blob }
-    let linked = try await store.linkedDevices(of: old).map { (did: $0.deviceDid, ik: $0.ik) }
-    if linked.isEmpty { return nil }
-    guard let version = ListVersions.next(after: nil) else { return nil }
-    let signed = try await signer.sign(root: new, version: version, devices: linked)
-    try await store.putList(
-      DeviceListRecord(
-        rootDid: new, own: true, version: Int64(version), tag: signed.tag, blob: signed.blob))
-    return signed.blob
+    let kept = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
+    // Under `new` already: what a device has reported for it, or all of them once the chat moved
+    var linked = try await staysBehind(old, new) ? [] : store.linkedDevices(of: old)
+    for device in try await store.linkedDevices(of: new)
+    where !linked.contains(where: { KotlinText.equals($0.deviceDid, device.deviceDid) }) {
+      linked.append(device)
+    }
+    if let kept {
+      if Self.names(kept, linked) { return kept.blob }
+      // The contact may have the one before, and takes no second rebind: `settle` owes it this one
+      try await store.noteResigned(root: new)
+    } else if linked.isEmpty {
+      return nil
+    }
+    return try await sign(root: new, linked: linked)?.blob
+  }
+
+  /// Whether the linked devices of `old` stay behind at a move to `new`.
+  private func staysBehind(_ old: String, _ new: String) async throws -> Bool {
+    guard try await isMailbox(new) else { return false }
+    return try await !isMailbox(old)
   }
 
   public func moved(old: String, new: String) async throws {
@@ -178,24 +202,51 @@ public struct OwnDeviceLists: RebindLists {
     // With no list under `new`, a device reported while the answer was awaited still follows
     let filed = try await store.linkedDevices(of: old)
     guard list != nil || !filed.isEmpty else { return }
-    try await store.moveRoot(from: old, to: new)
-    if let list { await queueToOwnDevices(root: new, blob: list.blob) }
+    if try await staysBehind(old, new) {
+      // Retired where they are: a report that names one again is refused, and no list under `new`
+      // ever does
+      for device in filed {
+        try await store.retire(device.deviceDid, now: clock.currentTimeMillis)
+      }
+      try await store.deleteList(root: old)
+    } else {
+      try await store.moveRoot(from: old, to: new)
+    }
+    // A list that names none of our devices is nothing to them
+    if let list, try await !store.linkedDevices(of: new).isEmpty {
+      await queueToOwnDevices(root: new, blob: list.blob)
+    }
   }
 
+  /// A device reported between the list of a move and its answer is filed and not named yet; one
+  /// removed since is still named. Either is signed anew, and the contacts are owed it, as they are
+  /// one `listFor` signed again.
   public func settle(new: String) async throws {
     let linked = try await store.linkedDevices(of: new)
-    let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
-    let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
-    let unnamed = linked.contains { device in
-      !named.contains { KotlinText.equals($0, device.deviceDid) }
+    var list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
+    if list == nil && linked.isEmpty { return }
+    if let held = list, Self.names(held, linked) {
+      guard try await store.isResigned(root: new) else { return }
+    } else {
+      guard let signed = try await sign(root: new) else { return }
+      list = signed
+      if !linked.isEmpty { await queueToOwnDevices(root: new, blob: signed.blob) }
     }
-    guard unnamed, let signed = try await sign(root: new) else { return }
-    await queueToOwnDevices(root: new, blob: signed.blob)
-    guard let chat = try await roots.of(new) else { return }
-    for recipient in try await recipients(of: chat.peers) {
-      try await oweList(
-        chat.conversationId, recipient, DevicesBody(list: signed.blob, bundles: []))
+    if let blob = list?.blob, let chat = try await roots.of(new) {
+      for recipient in try await recipients(of: chat.peers) {
+        try await oweList(chat.conversationId, recipient, DevicesBody(list: blob, bundles: []))
+      }
     }
+    try await store.forgetResigned(root: new)
+  }
+
+  /// Whether `list` names `linked`, no more and no less.
+  private static func names(_ list: DeviceListRecord, _ linked: [DeviceRecord]) -> Bool {
+    let named = DeviceListBlob.devices(of: list.blob)
+    return named.count == linked.count
+      && linked.allSatisfy { device in
+        named.contains { KotlinText.equals($0, device.deviceDid) }
+      }
   }
 
   private func queueToOwnDevices(root: String, blob: Data) async {
@@ -223,6 +274,7 @@ public struct OwnDeviceLists: RebindLists {
     if let list = try await store.list(root: new), list.own {
       try await store.deleteList(root: new)
     }
+    try await store.forgetResigned(root: new)
   }
 
   /// Each of `peers` and its live linked devices: a `devices` row is owed to every one of them
@@ -232,14 +284,20 @@ public struct OwnDeviceLists: RebindLists {
     try await DeviceDirectory(store: store).fanOut(peers).map(\.did)
   }
 
-  private func sign(root: String) async throws -> DeviceListRecord? {
-    let linked = try await store.linkedDevices(of: root).map { (did: $0.deviceDid, ik: $0.ik) }
+  /// Signs the next version of the list of `root`, over `linked` when it is given and over the
+  /// devices filed under it otherwise.
+  private func sign(root: String, linked: [DeviceRecord]? = nil) async throws
+    -> DeviceListRecord?
+  {
+    var devices = linked ?? []
+    if linked == nil { devices = try await store.linkedDevices(of: root) }
     let last = try await store.list(root: root).flatMap { $0.own ? $0.version : nil }
     guard let version = ListVersions.next(after: last) else {
       log.warning("A list version ran out of range")
       return nil
     }
-    let signed = try await signer.sign(root: root, version: version, devices: linked)
+    let signed = try await signer.sign(
+      root: root, version: version, devices: devices.map { (did: $0.deviceDid, ik: $0.ik) })
     let record = DeviceListRecord(
       rootDid: root, own: true, version: Int64(version), tag: signed.tag, blob: signed.blob)
     try await store.putList(record)

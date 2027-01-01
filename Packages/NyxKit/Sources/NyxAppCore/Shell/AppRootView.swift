@@ -216,6 +216,21 @@ private struct AppRootContent: View {
         isAsking: groupRing.ipWarningCallId != nil))
   }
 
+  /// The devices to ask about, under the same conditions and under the offer. An inactive scene
+  /// keeps the sheet, which the PIN prompt in front of it must outlive.
+  private var relinkDevices: [RelinkDevice] {
+    let isUp =
+      shell.router.isPastOnboarding && shell.isAuthenticated && !shell.superseded.isSuperseded
+      && !shell.updateRequired.showsFullScreen && standardOffer == nil && groupRing.offer == nil
+      && !AppRootView.isOfferCovered(
+        isSceneActive: scenePhase != .background, showsCall: showsCall,
+        showsGroupCall: showsGroupCall,
+        showsWarning: shell.securityWarning.warningToShow != nil
+          && !shell.securityWarning.pendingFindings.isEmpty,
+        isAsking: groupRing.ipWarningCallId != nil)
+    return isUp ? shell.relink.asked : []
+  }
+
   var body: some View {
     let blurred = AppRootView.blurred(
       warning: shell.securityWarning.warningToShow, askingAbout: groupRing.ipWarningCallId)
@@ -252,7 +267,7 @@ private struct AppRootContent: View {
     }
     // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
     // dims it.
-    .modalBlur(blurred == .app || standardOffer != nil)
+    .modalBlur(blurred == .app || standardOffer != nil || !relinkDevices.isEmpty)
     .overlay {
       if let offer = standardOffer {
         StandardOfferSheet(
@@ -261,6 +276,16 @@ private struct AppRootContent: View {
           onSwitch: shell.standardOffer.onSwitchToStandard,
           onOpenSettings: shell.standardOffer.onOpenSettings)
       }
+    }
+    .overlay {
+      if !relinkDevices.isEmpty {
+        RelinkSheet(
+          devices: relinkDevices, onUnlink: shell.relink.onUnlink, onKeep: shell.relink.onKeep)
+      }
+    }
+    .pinStepUp(shell.relink.stepUp)
+    .onChange(of: relinkDevices.isEmpty) { _, isGone in
+      if isGone { shell.relink.stepUp.dismiss() }
     }
     .overlay {
       if let warning = shell.securityWarning.warningToShow,
@@ -346,6 +371,7 @@ private struct AppRootContent: View {
     }
     .task { await shell.banner.collectStatus() }
     .task { await shell.standardOffer.observe() }
+    .task { await shell.relink.observe() }
     .task { await shell.standardReturn.observe() }
     .task { await shell.superseded.observe() }
     .task { await shell.updateRequired.observe() }

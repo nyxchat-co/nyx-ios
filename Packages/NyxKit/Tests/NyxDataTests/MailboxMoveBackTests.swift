@@ -89,7 +89,8 @@ struct MailboxMoveBackTests {
   private var store: MailboxStore { MailboxStore(database: storage.database) }
 
   private func migrator(
-    lists: any RebindLists = NoRebindLists(), openDidAnswer: Bool = true
+    lists: any RebindLists = NoRebindLists(), openDidAnswer: Bool = true,
+    movesHeld: @escaping @Sendable () async -> Bool = { false }
   ) -> MailboxMigrator {
     let clock = clock
     let answered = answered
@@ -123,7 +124,7 @@ struct MailboxMoveBackTests {
       removeKeys: { did in events.withLock { $0.removedKeys.append(did) } },
       inCall: { inCall.withLock { $0 } },
       oweResend: { ours, peer in events.withLock { $0.owed.append("\(ours) \(peer)") } },
-      lists: lists, linkPair: .none(), firstWrites: .none(storage),
+      lists: lists, movesHeld: movesHeld, linkPair: .none(), firstWrites: .none(storage),
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
@@ -232,6 +233,19 @@ struct MailboxMoveBackTests {
     await migrator().run()
     let newDid = try #require(try await store.all().compactMap(\.movesTo).first)
     #expect(events.withLock { $0.funded } == [newDid])
+  }
+
+  @Test("no chat moves back while the moves are held")
+  func heldMovesNothingBack() async {
+    let held = OSAllocatedUnfairLock(initialState: true)
+    let migrator = migrator(movesHeld: { held.withLock { $0 } })
+
+    await migrator.run()
+    #expect(channel.rotations.isEmpty)
+
+    held.withLock { $0 = false }
+    await migrator.run()
+    #expect(channel.rotations.count == 1)
   }
 
   @Test("closing the mailbox of a confirmed move back ends the move in the same statement")

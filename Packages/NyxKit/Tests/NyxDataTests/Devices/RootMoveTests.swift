@@ -36,7 +36,7 @@ struct RootMoveTests {
       store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       signer: signer, outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
-      usedLocally: { _ in false }, forgetDevice: { _ in })
+      usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false })
   }
 
   /// The main device, its linked tablet and the tablet's DID under the old root.

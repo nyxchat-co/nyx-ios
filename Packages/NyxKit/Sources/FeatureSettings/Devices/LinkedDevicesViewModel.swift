@@ -1,5 +1,6 @@
 import NyxDesignSystem
 import NyxDomain
+import NyxFoundation
 import NyxL10n
 import Observation
 
@@ -44,12 +45,16 @@ public struct LinkedDevicesUiState: Sendable, Equatable {
   /// A link is under way: from the scan until the new device is ready, ended by it failing, a
   /// timeout or Cancel.
   public var linking = false
+  /// What was linked below maximum, said while maximum is in force: rows of the list on the main
+  /// device, this device on a linked one.
+  public var belowMaximum = RelinkNeed()
 
   public init() {}
 }
 
 /// Settings, Linked devices: the main device's list of linked devices, the scanner that links a
-/// new one and the removal of one. Linking and removing each go through the PIN step-up.
+/// new one and the removal of one. Linking and removing each go through the PIN step-up. At
+/// maximum it marks what was linked below it.
 @MainActor
 @Observable
 public final class LinkedDevicesViewModel: BaseViewModel {
@@ -61,12 +66,14 @@ public final class LinkedDevicesViewModel: BaseViewModel {
   @ObservationIgnored public let stepUp: PinStepUpPrompt
 
   @ObservationIgnored private let service: any LinkedDevicesService
+  @ObservationIgnored private let relink: any RelinkService
 
   public init(
-    service: any LinkedDevicesService, pinStepUp: PinStepUp,
+    service: any LinkedDevicesService, relink: any RelinkService, pinStepUp: PinStepUp,
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.service = service
+    self.relink = relink
     stepUp = pinStepUp.prompt()
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
   }
@@ -80,6 +87,11 @@ public final class LinkedDevicesViewModel: BaseViewModel {
     state.isMain = await service.isMain()
     if state.isMain { await service.dropStale() }
     state.devices = await service.devices()
+    do {
+      state.belowMaximum = try await relink.atMaximum()
+    } catch {
+      log.warning("The linked devices were not read: \(errorTypeName(error))")
+    }
     let stage = await service.linkStage()
     state.linking = stage.active
     if stage == .failed {

@@ -367,6 +367,8 @@ extension AppShell {
         observePrivacyLevel: ObservePrivacyLevelUseCase(repository: app.mediatorRouteRepository),
         isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: app.mediatorRouteRepository),
         setPrivacyLevel: app.setPrivacyLevel,
+        relink: app.session().relinkAtMaximum,
+        pinStepUp: pinStepUp,
         anonymity: Anonymity(
           progress: ObserveMailboxMigrationUseCase(directory: app.session().mailboxRepository)),
         globalErrorHandler: app.errorHandler)
@@ -638,7 +640,7 @@ extension AppShell {
   func linkedDevicesViewModel(_ entry: BackStackEntry) -> LinkedDevicesViewModel? {
     sessionScreen(entry) { session in
       LinkedDevicesViewModel(
-        service: session.linkedDevices, pinStepUp: pinStepUp,
+        service: session.linkedDevices, relink: session.relinkAtMaximum, pinStepUp: pinStepUp,
         globalErrorHandler: container.errorHandler)
     }
   }

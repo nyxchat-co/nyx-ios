@@ -30,6 +30,7 @@ extension AppContainer {
     single {
       let useCase = SetPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
       useCase.setSyncRecorder(SessionSyncRecorder { [unowned self] in session().syncOutbox })
+      useCase.setRelink { [unowned self] in session().relinkAtMaximum }
       useCase.setRole { [unowned self] in
         let session = session()
         if try await session.deviceDirectory.isMain() { return .main }
