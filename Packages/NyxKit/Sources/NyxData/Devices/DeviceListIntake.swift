@@ -55,8 +55,8 @@ public struct DeviceListIntake: Sendable {
   ///
   /// The list, the retired devices' sessions and the pinned keys are written in one transaction.
   ///
-  /// - Throws: `CancellationError`, and what the stores throw; a list that fails the checks is
-  ///   `.refused`, not thrown.
+  /// - Throws: `CancellationError`, `NaviaClosedError` and what the stores throw; a list that fails
+  ///   the checks is `.refused`, not thrown. A list that could not be checked says nothing of it.
   public func apply(
     _ blob: Data, ourDid: String, expectedRoot: String? = nil, vouchedBy: String? = nil
   ) async throws -> DeviceListIntakeOutcome {
@@ -68,6 +68,8 @@ public struct DeviceListIntake: Sendable {
       verified = try await verify(blob, root)
     } catch is CancellationError {
       throw CancellationError()
+    } catch let closed as NaviaClosedError {
+      throw closed
     } catch {
       Diag.event(.deviceListRefused, (.reason, 0))
       return .refused
@@ -155,6 +157,8 @@ public struct DeviceListIntake: Sendable {
       return try await verify(blob, root)
     } catch is CancellationError {
       throw CancellationError()
+    } catch let closed as NaviaClosedError {
+      throw closed
     } catch {
       return nil
     }

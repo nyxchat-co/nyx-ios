@@ -72,6 +72,26 @@ struct DeviceFramesTests {
     #expect(try await storage.devices.listTag(Self.root) == nil)
   }
 
+  /// The frame that carried it must stay unacknowledged, and a new generation must not take the
+  /// closed Navia for a list that does not verify.
+  @Test("a list that cannot be checked is thrown, not refused, and retires nothing")
+  func aClosedNaviaRefusesNothing() async throws {
+    try await intake.apply(list(1, devices: [Self.phone]), ourDid: Self.ours)
+    let closed = DeviceListIntake(
+      store: storage.deviceStore, ratchet: storage.ratchet, peers: directory,
+      verify: { _, _ in throw NaviaClosedError() })
+    let next = list(2, devices: [Self.laptop])
+
+    await #expect(throws: NaviaClosedError.self) {
+      try await closed.apply(next, ourDid: Self.ours)
+    }
+    await #expect(throws: NaviaClosedError.self) {
+      try await closed.startGeneration(ourDid: Self.ours, root: Self.root, blob: next)
+    }
+
+    #expect(try await storage.devices.peerDevices(Self.root) == [Self.phone])
+  }
+
   @Test("a list with a device DID that a chat already uses changes nothing")
   func refusesADeviceDidInUse() async throws {
     directory.use(Self.phone)
