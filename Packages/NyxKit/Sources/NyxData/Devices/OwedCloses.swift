@@ -37,6 +37,9 @@ public actor OwedCloses: UnlinkRetry {
   private let lock = AsyncLock()
   private var batch = LinkItems.maxClosings
   private var unavailable = false
+  /// When a held row that the mediator did not take may go again below Maximum. In memory only: a
+  /// process that ended tries it again at once.
+  private var notBefore: [CodeUnitKey: Int64] = [:]
   private let log = NyxLog(.chat)
 
   public init(
@@ -124,15 +127,13 @@ public actor OwedCloses: UnlinkRetry {
         unavailable = false
         try await settle(frame, results, retryAfter: retryAfter, next: next)
       case .rateLimited(let retryAfter):
-        return try await later(
-          toRetry(left, sent: frame.count), seconds: retryAfter ?? Self.rateLimitedSeconds)
+        return try await later(left, seconds: retryAfter ?? Self.rateLimitedSeconds)
       case .unavailable(let retryAfter):
         // A frame the store could not take in time goes again under a new id, and smaller when
         // that keeps happening
         if unavailable { batch = max(1, frame.count / 2) }
         unavailable = true
-        return try await later(
-          toRetry(left, sent: frame.count), seconds: retryAfter ?? Self.unavailableSeconds)
+        return try await later(left, seconds: retryAfter ?? Self.unavailableSeconds)
       case .notTaken:
         return
       }
@@ -180,28 +181,35 @@ public actor OwedCloses: UnlinkRetry {
       answers.filter { $0.1 == .later }.map(\.0), seconds: retryAfter ?? Self.rateLimitedSeconds)
   }
 
-  /// What gets a time to go again after a refused frame of the first `sent`: a held row that was
-  /// in no frame stays held.
-  private func toRetry(_ rows: [DeviceClosingRecord], sent: Int) -> [DeviceClosingRecord] {
-    rows.enumerated().filter { $0.offset < sent || $0.element.owedAt != Self.heldBack }
-      .map(\.element)
-  }
-
+  /// What the mediator did not take goes again in `seconds`. A held row stays held, so that at
+  /// Maximum it waits for the person's choice as before.
   private func later(_ rows: [DeviceClosingRecord], seconds: Int64) async throws {
     if rows.isEmpty { return }
     // The wait is the server's word: one out of range is the longest we keep to ourselves
     let wait = min(max(seconds, 0), Self.againAfter.upperBound / 1000)
-    try await closings.owe(rows.map(\.did), at: clock.currentTimeMillis + wait * 1000)
+    let at = clock.currentTimeMillis + wait * 1000
+    var timed: [String] = []
+    for row in rows {
+      if row.owedAt == Self.heldBack {
+        notBefore[CodeUnitKey(row.did)] = at
+      } else {
+        timed.append(row.did)
+      }
+    }
+    if !timed.isEmpty { try await closings.owe(timed, at: at) }
   }
 
-  /// The level, and the devices the person chose to cut at once.
+  /// The level, the devices the person chose to cut at once, and when a held row that was not
+  /// taken may go again.
   private struct Level {
     let maximum: Bool
     let chosen: Set<String>
+    let notBefore: [CodeUnitKey: Int64]
   }
 
   private func level() async throws -> Level {
-    Level(maximum: maximum(), chosen: try await closings.chosen())
+    let chosen = try await closings.chosen()
+    return Level(maximum: maximum(), chosen: chosen, notBefore: notBefore)
   }
 
   /// Whether `row`, which goes on `mailbox`, can be presented at this level at all: one of a
@@ -217,8 +225,9 @@ public actor OwedCloses: UnlinkRetry {
     _ row: DeviceClosingRecord, _ mailbox: String?, _ level: Level, _ now: Int64
   ) -> Bool {
     guard canGo(row, mailbox, level), let at = row.owedAt else { return false }
-    // Held back: it is due as soon as it can go, and stays marked until it is presented
-    return at == heldBack || at <= now
+    // Held back: it is due as soon as it can go, and stays marked until the mediator takes it
+    if at != heldBack { return at <= now }
+    return level.notBefore[CodeUnitKey(row.did)].map { $0 <= now } ?? true
   }
 
   /// The closings of removed devices that have a socket to go on, each with its mailbox.

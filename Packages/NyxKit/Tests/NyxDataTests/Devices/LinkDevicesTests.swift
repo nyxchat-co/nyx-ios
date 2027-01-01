@@ -179,19 +179,54 @@ struct LinkDevicesTests {
     #expect(try await SyncStore(database: storage.database).pending(deviceId: Self.nonce).isEmpty)
   }
 
+  @Test(
+    "a removal is whole before the unlink is sent, whether the lock or the process ends there",
+    arguments: [false, true])
+  func removalStoredBeforeSend(locks: Bool) async throws {
+    _ = await linker().link(code())
+    let closings = ClosingStore(database: storage.database)
+    try await closings.put(
+      DeviceClosingRecord(
+        did: "did:chat", ownDeviceId: Self.nonce, via: "did:chat",
+        sig: FakeCloser.closing("did:chat"), account: false, link: false))
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    // What is stored when the unlink goes is what the lock or a kill leaves behind
+    transport.onSend = { [storage, store] in
+      let listed = try? await store.ownDevices().count
+      let owed = try? await store.owedUnlinks().map(\.id)
+      let closing = try? await closings.closingsOfOwingDevices().map(\.did)
+      let chosen = try? await closings.chosen()
+      seen.withLock {
+        $0 = ["\(listed ?? -1)", "\(owed ?? [])", "\(closing ?? [])", "\(chosen ?? [])"]
+      }
+      if locks { await storage.database.closeForLock() }
+    }
+    transport.sendResult = .unconfirmed
+    let unlink = unlinkUseCase(storage: storage, outbox: outbox, transport: transport)
+
+    let outcome = await unlink(Self.nonce, atOnce: true)
+
+    #expect(outcome == .removedUnreached)
+    #expect(
+      seen.withLock { $0 }
+        == ["0", #"["\#(Self.nonce)"]"#, #"["did:chat"]"#, #"["\#(Self.nonce)"]"#])
+    // The next session opens the same files, and its retry sends what is owed
+    let next = try storage.reopened()
+    defer { try? next.close() }
+    transport.onSend = nil
+    transport.sendResult = .acked
+    await OwedUnlinks(
+      store: DeviceStore(database: next), transport: transport, isolated: LinkPairSyncRoutes()
+    ).run()
+    #expect(try await DeviceStore(database: next).owedUnlinks().isEmpty)
+    #expect(transport.sentEnvelopes.last?.contains(#""t":"unlink""#) == true)
+    #expect(transport.retired.contains("did:peer:new"))
+  }
+
   @Test("removing a device queues unlink, forgets the pair and retires its DIDs")
   func unlinks() async throws {
     _ = await linker().link(code())
-    let lists = OwnDeviceLists(
-      store: store,
-      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: { _ in false }, isMaximum: { false },
-      transaction: GRDBTransactionRunner(database: storage.database))
-    let unlink = UnlinkDeviceUseCase(
-      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
-      closes: owedCloses(storage), flush: {})
+    let unlink = unlinkUseCase(storage: storage, outbox: outbox, transport: transport)
 
     let outcome = await unlink(Self.nonce)
 
@@ -291,18 +326,9 @@ struct LinkDevicesTests {
   @Test("a removed device that was not reached keeps its unlink owed until the mediator takes it")
   func unreachedUnlinkIsRetried() async throws {
     _ = await linker().link(code())
-    let lists = OwnDeviceLists(
-      store: store,
-      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: { _ in false }, isMaximum: { false },
-      transaction: GRDBTransactionRunner(database: storage.database))
-    wire.answer(.unconfirmed)
-    let outcome = await UnlinkDeviceUseCase(
-      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
-      closes: owedCloses(storage), flush: {}
-    )(Self.nonce)
+    transport.sendResult = .unconfirmed
+    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
+      Self.nonce)
 
     #expect(outcome == .removedUnreached)
     #expect(try await store.ownDevice(id: Self.nonce) == nil)
@@ -319,26 +345,6 @@ struct LinkDevicesTests {
     await owed.run()
     #expect(try await store.owedUnlinks().isEmpty)
     #expect(transport.retired.contains("did:peer:new"))
-  }
-
-  @Test("an unlink that could not be queued is not said to have reached the device, and stays owed")
-  func unqueuedUnlinkIsOwed() async throws {
-    _ = await linker().link(code())
-    try await storage.database.write { db in
-      try db.execute(
-        sql: """
-          CREATE TRIGGER no_room BEFORE INSERT ON sync_outbox \
-          BEGIN SELECT RAISE(ABORT, 'no room'); END
-          """)
-    }
-
-    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
-      Self.nonce)
-
-    #expect(outcome == .removedUnreached)
-    #expect(try await store.ownDevice(id: Self.nonce) == nil)
-    #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
-    #expect(!transport.retired.contains("did:peer:new"))
   }
 
   @Test("an owed unlink is retried when its pair's link mailbox authenticates, not another's")
@@ -409,10 +415,13 @@ struct LinkDevicesTests {
           + "BEGIN SELECT RAISE(ABORT, 'no'); END")
     }
 
+    let sent = transport.sentEnvelopes.count
     let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
       Self.nonce)
 
     #expect(outcome == .failed)
+    #expect(transport.sentEnvelopes.count == sent)
+    #expect(try await store.owedUnlinks().isEmpty)
     #expect(try await store.ownDevice(id: Self.nonce) != nil)
   }
 
@@ -1087,29 +1096,6 @@ struct LinkDevicesTests {
     #expect(try await answer(at: now - 11 * 60 * 1_000) == "stale")
   }
 
-  @Test("a removed device whose queue cannot be read is not taken as told")
-  func unreadableQueueKeepsTheUnlinkOwed() async throws {
-    _ = await linker().link(code())
-    // The row is queued and sent, is not confirmed, and cannot be read back from then on
-    wire.answer(.unconfirmed)
-    wire.onSend { [database = storage.database] in
-      try? await database.write {
-        try $0.execute(
-          sql: """
-            ALTER TABLE sync_outbox ADD COLUMN unreadable INTEGER \
-            GENERATED ALWAYS AS (abs(-9223372036854775808 + id * 0)) VIRTUAL
-            """)
-      }
-    }
-
-    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
-      Self.nonce)
-
-    #expect(outcome == .removedUnreached)
-    #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
-    #expect(!transport.retired.contains("did:peer:new"))
-  }
-
   @Test("the erase drops the code of the erased account's main device")
   func eraseDropsHistoryAnswers() async throws {
     try await mainDevice()
@@ -1467,6 +1453,7 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
     var retired: [String] = []
     var sendResult: WireResult = .acked
     var linkBundle: PeerBundle?
+    var onSend: (@Sendable () async -> Void)?
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -1495,8 +1482,15 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
   func discardDeviceDid(_ did: String) async {}
   func mintBundle(ourDid: String) async -> PeerBundle? { nil }
   func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
+  /// What happens while a frame is on its way.
+  var onSend: (@Sendable () async -> Void)? {
+    get { state.withLock { $0.onSend } }
+    set { state.withLock { $0.onSend = newValue } }
+  }
+
   func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult {
-    state.withLock {
+    await onSend?()
+    return state.withLock {
       $0.sent.append(envelope)
       return $0.sendResult
     }
@@ -1523,7 +1517,10 @@ func unlinkUseCase(
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport,
-    closes: owedCloses(storage, wire: closings), flush: flush)
+    closes: owedCloses(storage, wire: closings),
+    unlinks: OwedUnlinks(
+      store: storage.deviceStore, transport: transport, isolated: LinkPairSyncRoutes()),
+    transaction: GRDBTransactionRunner(database: storage.database), flush: flush)
 }
 
 /// `PendingLinkStore` in memory.

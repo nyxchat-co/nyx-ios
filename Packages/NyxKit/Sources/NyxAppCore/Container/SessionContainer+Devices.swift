@@ -162,7 +162,8 @@ extension SessionContainer {
     single {
       UnlinkDeviceUseCase(
         store: deviceStore, directory: deviceDirectory, lists: ownDeviceLists, outbox: syncOutbox,
-        transport: linkTransport, closes: owedCloses,
+        transport: linkTransport, closes: owedCloses, unlinks: owedUnlinks,
+        transaction: transaction,
         flush: { [unowned self] in _ = try? await controlOutboxRepository.flush() })
     }
   }

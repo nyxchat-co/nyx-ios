@@ -7017,7 +7017,10 @@ The rules are nyx-android's (navia's `docs/protocol.md`, 5.15 and 7.6; `docs/pro
   held unless the person says the device was lost or stolen; a held one goes below Maximum, and at
   Maximum only after that choice (`UnlinkDeviceUseCase`, `atOnce`; `DeclareLostUseCase`,
   `OwedCloses.hurry`). At Maximum the account DID goes only for a device with another DID on the
-  main connection. A closing whose mailbox is over is left out (`MailboxStore.isOver`).
+  main connection. A closing whose mailbox is over is left out (`MailboxStore.isOver`). A held
+  closing the mediator did not take stays held, its wait kept in memory (`OwedCloses.later`).
+- The removal is stored whole, in one transaction, before anything is sent, and the `unlink` is
+  owed over the pair until the mediator takes it (`UnlinkDeviceUseCase`, `OwedUnlinks`).
 - Linked devices: a device that never gave a closing says so on its row (`link-accept` with
   `closings`, `gives-closings:` in `sync_revs`; `DeviceStore.uncuttableDevices`). The remove dialog
   offers "lost or stolen" beside Remove. While contacts are not told of a removal, or closings are

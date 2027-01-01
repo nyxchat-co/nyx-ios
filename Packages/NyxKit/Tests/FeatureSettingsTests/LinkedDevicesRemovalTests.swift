@@ -37,6 +37,19 @@ struct LinkedDevicesRemovalTests {
     #expect(await PinStepUpTesting.wait { service.calls == ["unlink a \(lost)"] })
   }
 
+  @Test("a removal that failed is said")
+  func failed() async throws {
+    let service = RecordingDevices()
+    service.outcome = .failed
+    let vm = viewModel(service)
+    await vm.refresh()
+    vm.onRemoveClicked(Self.row())
+    vm.onRemoveConfirmed()
+    await PinStepUpTesting.pass(vm.stepUp)
+
+    #expect(await PinStepUpTesting.wait { vm.error != nil })
+  }
+
   @Test("a removed device can be said lost only while that sends something, after the PIN")
   func declares() async throws {
     let service = RecordingDevices()
@@ -91,7 +104,14 @@ private final class RecordingDevices: LinkedDevicesService {
   private let recorded = OSAllocatedUnfairLock(initialState: [String]())
   private let told = OSAllocatedUnfairLock(initialState: RemovalStatus())
 
+  private let result = OSAllocatedUnfairLock(initialState: UnlinkOutcome.removed)
+
   var calls: [String] { recorded.withLock { $0 } }
+
+  var outcome: UnlinkOutcome {
+    get { result.withLock { $0 } }
+    set { result.withLock { $0 = newValue } }
+  }
 
   var status: RemovalStatus {
     get { told.withLock { $0 } }
@@ -105,7 +125,7 @@ private final class RecordingDevices: LinkedDevicesService {
 
   func unlink(_ id: String, lost: Bool) async -> UnlinkOutcome {
     recorded.withLock { $0.append("unlink \(id) \(lost)") }
-    return .removed
+    return outcome
   }
 
   func isMaximum() async -> Bool { false }

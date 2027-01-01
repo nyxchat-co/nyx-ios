@@ -185,8 +185,12 @@ public final class LinkedDevicesViewModel: BaseViewModel {
     state.removing = nil
     stepUp.require { [self] in
       launchWithErrorHandling { [self] in
-        if await service.unlink(row.id, lost: lost) == .removedUnreached {
-          state.notice = .unreachedOnRemove
+        switch await service.unlink(row.id, lost: lost) {
+        case .removedUnreached: state.notice = .unreachedOnRemove
+        case .failed:
+          showBanner(
+            .actionFailed(messageKey: L10nKey.errorGeneralOperationFailed.rawValue))
+        case .removed, .refused: break
         }
         await refresh()
       }

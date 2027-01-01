@@ -198,7 +198,7 @@ struct LinkWatchdogTests {
 
     await linker.cancel()
 
-    #expect(wire.sent.last?.envelope.contains("unlink") == true)
+    #expect(transport.sentEnvelopes.last?.contains("unlink") == true)
   }
 
   @Test("a new device that never reports ready fails the link")
@@ -249,6 +249,7 @@ struct LinkWatchdogTests {
   func undoOwesTheUnlink() async throws {
     try await givenAChat()
     await linkAndAccept()
+    transport.sendResult = .unconfirmed
 
     await linker.cancel()
 

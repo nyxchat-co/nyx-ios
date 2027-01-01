@@ -12,9 +12,10 @@ import NyxProtocol
 /// behind the next frame to each of them, so a removal wakes no contact's phone; only for a device
 /// the person says was lost or stolen are they all told at once.
 /// Removal stops new messages to the device; it cannot erase what the device already holds. The
-/// mediator is handed the closings the device signed, which end its DIDs there (`OwedCloses`). A
-/// device that cannot be reached still goes: it is gone from the account either way, and the
-/// `unlink` stays owed over its pair until the mediator takes it (`OwedUnlinks`).
+/// mediator is handed the closings the device signed, which end its DIDs there (`OwedCloses`). The
+/// removal is stored whole, in one write, before anything is sent: the lock or the end of the
+/// process on the way leaves nothing of it undone. The `unlink` is owed over the pair until the
+/// mediator takes it (`OwedUnlinks`), so a device that cannot be reached still goes.
 public final class UnlinkDeviceUseCase: Sendable {
   private let store: DeviceStore
   private let directory: DeviceDirectory
@@ -22,14 +23,18 @@ public final class UnlinkDeviceUseCase: Sendable {
   private let outbox: SyncOutbox
   private let transport: any DeviceLinkTransport
   private let closes: OwedCloses
+  private let unlinks: OwedUnlinks
+  private let transaction: any DatabaseTransactionRunner
   private let flush: @Sendable () async -> Void
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, lists: OwnDeviceLists, outbox: SyncOutbox,
-    transport: any DeviceLinkTransport, closes: OwedCloses,
-    flush: @escaping @Sendable () async -> Void
+    transport: any DeviceLinkTransport, closes: OwedCloses, unlinks: OwedUnlinks,
+    transaction: any DatabaseTransactionRunner, flush: @escaping @Sendable () async -> Void
   ) {
+    self.unlinks = unlinks
+    self.transaction = transaction
     self.flush = flush
     self.closes = closes
     self.store = store
@@ -59,26 +64,22 @@ public final class UnlinkDeviceUseCase: Sendable {
       return .failed
     }
     guard let device = found, !device.main, isMain else { return .refused }
-    await outbox.forget(deviceId: device.id)
-    let queued = await outbox.queueFor(
-      deviceId: device.id, items: [LinkItems.bare(.unlink)], send: .alone)
-    // An unlink that could not be queued leaves nothing owed in the queue, and was never sent
-    let reached = if queued { await outbox.nothingOwedTo(deviceId: device.id) } else { false }
-    // The lists first: they need the device's rows, which the removal retires
     do {
-      try await lists.withdraw(ownDeviceId: device.id, atOnce: atOnce)
-      try await closes.owe(ownDeviceId: device.id, atOnce: atOnce)
-      if !reached { try await store.oweUnlink(device) }
-      try await store.deleteOwnDevice(id: device.id)
+      try await transaction {
+        await outbox.forget(deviceId: device.id)
+        // The lists first: they need the device's rows, which the removal retires
+        try await lists.withdraw(ownDeviceId: device.id, atOnce: atOnce, held: true)
+        try await closes.owe(ownDeviceId: device.id, atOnce: atOnce)
+        try await store.oweUnlink(device)
+        try await store.deleteOwnDevice(id: device.id)
+      }
     } catch {
       log.warning("A device could not be removed: \(errorTypeName(error))")
       return .failed
     }
-    if reached {
-      await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
-    } else {
-      log.debug("A removed device was not told")
-    }
+    let reached = await unlinks.tell(device)
+    if !reached { log.debug("A removed device was not told") }
+    await lists.sendWithdrawn()
     await closes.run()
     // The removal is whole by now; what does not get through stays owed, marked to go at once
     if atOnce { await flush() }

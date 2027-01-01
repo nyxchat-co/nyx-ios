@@ -199,9 +199,13 @@ public struct OwnDeviceLists: RebindLists {
   /// Signs the next version of the lists without the devices of `ownDeviceId`, and owes each peer
   /// of those roots the new list. Nothing is sent from here: the row goes behind the next frame to
   /// that peer, as at linking, or with `atOnce` on the next pass of the outbox. The device's rows
-  /// are retired, so no frame of it is taken again. The roots that changed are returned.
+  /// are retired, so no frame of it is taken again. The roots that changed are returned. With
+  /// `held` the caller is inside a transaction, and what the other devices of ours are owed waits
+  /// for `sendWithdrawn`.
   @discardableResult
-  public func withdraw(ownDeviceId: String, atOnce: Bool = false) async throws -> [String] {
+  public func withdraw(
+    ownDeviceId: String, atOnce: Bool = false, held: Bool = false
+  ) async throws -> [String] {
     let telling = atOnce ? RemovalTelling.atOnce : RemovalTelling.quiet
     // Retired rows too: a removal that ended part way left them out of the table's list but maybe
     // not out of the signed one
@@ -235,10 +239,15 @@ public struct OwnDeviceLists: RebindLists {
         // At Maximum a send would write the other pairs right behind the one that went
         await outbox.queueFor(
           deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])),
-          send: isMaximum() ? .later : .unasked)
+          send: held || isMaximum() ? .later : .unasked)
       }
     }
     return changed
+  }
+
+  /// Sends what a removal held for the other devices of ours; at Maximum it waits on.
+  public func sendWithdrawn() async {
+    if !isMaximum() { await outbox.flush(.unaskedLinking) }
   }
 
   /// The list that goes with the `did-rebind` from `old` to `new`. The new root has no list yet,

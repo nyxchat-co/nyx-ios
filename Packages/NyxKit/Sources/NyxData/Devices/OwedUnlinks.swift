@@ -46,18 +46,22 @@ public actor OwedUnlinks: UnlinkRetry {
     (try? await store.owedUnlinks()) ?? []
   }
 
-  private func tell(_ device: OwnDeviceRecord) async {
+  /// Sends what is owed to `device`, dialling a pair that is a mailbox; true when the mediator
+  /// took it.
+  @discardableResult
+  func tell(_ device: OwnDeviceRecord) async -> Bool {
     let frame = SyncBody.frameOf(
       [LinkItems.bare(device.main ? .left : .unlink)], from: device.linkOurDid,
       to: device.linkPeerDid)
-    switch await transport.send(
+    let result = await transport.send(
       envelope: frame, ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
-    {
+    switch result {
     case .acked, .refused:
       try? await store.settleUnlink(device)
       await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
     default:
       break
     }
+    return result == .acked
   }
 }
