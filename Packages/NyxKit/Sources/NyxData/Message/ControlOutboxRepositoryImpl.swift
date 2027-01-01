@@ -669,8 +669,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return owed.map(\.recipientDid).filter { seen.insert(CodeUnitKey($0)).inserted }
   }
 
-  /// A pass that sends the rows `keys` name at once and no other row, run when no pass runs; what was asked for
-  /// meanwhile runs after it.
+  /// A pass that sends the rows `keys` name at once and no other row, run when no pass runs; what
+  /// was asked for meanwhile runs after it.
   private func runOnly(_ keys: Set<CodeUnitKey>) async throws {
     while !state.withLock({ state in
       if state.running { return false }

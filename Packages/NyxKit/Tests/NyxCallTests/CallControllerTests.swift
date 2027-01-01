@@ -507,7 +507,8 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         }
         return true
       })
-    let controller = makeController(recorder, mailboxes: [ownDevice], signaling: signaling)
+    // The controller is given no mailbox chat, so that `start` asks for no confirmation
+    let controller = makeController(recorder, signaling: signaling)
     let relays = { mailbox.types.filter { $0 == CallRelay.typeRelay }.count }
     await controller.handle(.start(peer: linkedPeer, media: [.audio]))
     #expect(await eventually { asks.withLock { $0 } == 1 })
