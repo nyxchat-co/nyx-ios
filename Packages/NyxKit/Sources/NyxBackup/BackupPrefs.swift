@@ -46,6 +46,9 @@ enum BackupPrefKeys {
       privacyLevel,
     ]
 
+  /// What the setup of a device asks for, so a link leaves the answer given there as it is.
+  static let askedInSetup = [language, themeMode]
+
   static func isCarriedString(_ key: String) -> Bool {
     strings.contains { same($0, key) }
       || Array(key.utf8).starts(with: Array(autoDownloadPrefix.utf8))
