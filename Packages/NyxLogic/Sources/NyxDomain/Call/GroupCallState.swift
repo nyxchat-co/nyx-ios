@@ -24,8 +24,6 @@ public enum GroupCallFailure: Sendable, Equatable {
   case relayRequired
   /// The media connection broke and did not recover.
   case connectionLost
-  /// This is a linked device, which starts no group call.
-  case mainDeviceOnly
   /// This linked device has no DID in the group yet, so it has no seat in the call.
   case notReady
 }
@@ -164,9 +162,6 @@ public protocol GroupCallsFacade: Sendable {
   /// The group's calls, live and ended, for the rows of its thread.
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]>
 
-  /// Whether this device can start a group call: only the main one can. A linked one joins.
-  func worksHere() async -> Bool
-
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
   func openCall(groupId: String) async -> String?
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
@@ -179,5 +174,4 @@ public protocol GroupCallsFacade: Sendable {
 
 extension GroupCallsFacade {
   public func openCall(groupId: String) async -> String? { nil }
-  public func worksHere() async -> Bool { true }
 }

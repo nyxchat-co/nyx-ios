@@ -527,8 +527,9 @@ extension ChatRow.CallRow {
 
   /// A group's call, by Android's rules: answered when this device got into it and missed
   /// otherwise, with the length from its last join. Neither is said of a member's call that is
-  /// still open, where the strip has not answered or does not offer it, or of one whose row is
-  /// older than the record of the join.
+  /// still open, where the strip has not answered or does not offer it, of one of ours this device
+  /// was never in, which was started on another that alone knows whether anyone answered, or of one
+  /// whose row is older than the record of the join.
   init(_ call: GroupCall, isLive: Bool) {
     let notKept = call.joinedAt == GroupCall.joinNotKept
     let joinedAt = notKept ? nil : call.joinedAt
@@ -537,7 +538,7 @@ extension ChatRow.CallRow {
         .inProgress
       } else if joinedAt != nil || (notKept && call.own) {
         .answered
-      } else if notKept || call.endedAt == nil {
+      } else if notKept || call.endedAt == nil || call.own {
         nil
       } else {
         .missed

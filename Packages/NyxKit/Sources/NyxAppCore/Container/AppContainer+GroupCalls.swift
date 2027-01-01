@@ -146,7 +146,10 @@ extension AppContainer {
             return (chat.isMuted || chat.isHidden, chat.participants.count)
           },
           ourDid: { [unowned self] id in
-            try? await session().groupMemberStore.getOurGroupDid(groupId: id)
+            // A ring goes to the DID whose key rang: on a linked device its own, not the root
+            guard let root = try? await session().groupMemberStore.getOurGroupDid(groupId: id)
+            else { return nil }
+            return try? await session().deviceDirectory.speakingDid(root)
           },
           firstWriteHeld: { [unowned self] id in await isGroupSeatHeld(groupId: id) },
           rootOf: { [unowned self] did in
@@ -302,9 +305,13 @@ extension AppContainer {
         firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         keepPairsHeld: { [unowned self] in session().ratchetService.keepHeld() },
         releasePairs: { [unowned self] in await session().ratchetService.releaseHeld() },
-        isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         introduce: { [unowned self] groupId in
-          await session().introductions.ensure(groupId, wait: Introductions.callWait)
+          let members = session().groupMemberStore
+          guard let root = try? await members.getOurGroupDid(groupId: groupId),
+            let others = try? await members.getOtherMemberDids(groupId: groupId)
+          else { return true }
+          return await session().introductions.tellMembers(
+            others, of: groupId, ourRoot: root, wait: Introductions.callWait)
         },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
         isLocked: isAppLocked,
@@ -428,4 +435,5 @@ struct SessionGroupCallOutbox: GroupCallOutbox {
     try await outbox().oweGroupCallEnd(groupId: groupId, callId: callId)
   }
   func flushGroupCalls() async { await outbox().flushGroupCalls() }
+  func groupStartLeft(_ callId: String) async -> Bool { await outbox().groupStartLeft(callId) }
 }

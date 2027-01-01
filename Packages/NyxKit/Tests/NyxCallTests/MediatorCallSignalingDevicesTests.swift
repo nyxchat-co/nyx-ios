@@ -35,6 +35,7 @@ private struct FixedDevices: CallDevices {
   let peers: [String]
 
   func peerDids(_ root: String) async -> [String] { peers }
+  func ourDid(_ root: String) async -> String? { root }
 }
 
 /// A call to a contact with several devices rings each of them, and the first answer takes it.

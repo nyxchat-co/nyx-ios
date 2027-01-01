@@ -122,19 +122,17 @@ struct GroupCallRequestTests {
     #expect(await service.callToJoin(groupId: "g", except: "c") == row.finds)
   }
 
-  @Test(
-    "a linked device's call button joins the call that is on, and starts none",
-    arguments: [true, false])
-  func linkedCallButton(isOn: Bool) async throws {
-    let calls = isOn ? [GroupCallStripTests.call("c")] : []
+  @Test("a call button joins the call that is on, and starts none")
+  func callButtonJoins() async throws {
+    let calls = [GroupCallStripTests.call("c")]
     let service = GroupCallsService(
-      manager: try Self.manager(answering: #"{"n":1}"#, calls: calls, linked: true),
+      manager: try Self.manager(answering: #"{"n":1}"#, calls: calls),
       store: { StubGroupCalls(calls: calls) }, offered: { true }, nowMs: { 60_000 })
 
     let entry = await service.start(groupId: "g", video: false, warned: false)
 
     // The store of this manager has no row to join, so a join that reaches it ends as gone
-    #expect(entry == .failed(isOn ? .gone : .mainDeviceOnly))
+    #expect(entry == .failed(.gone))
   }
 
   @Test(
@@ -158,7 +156,7 @@ struct GroupCallRequestTests {
   /// A manager that is only asked to peek, and is answered `body`, or not at all. The first
   /// `deadCircuits` circuits answer nothing.
   private static func manager(
-    answering body: String?, deadCircuits: Int = 0, calls: [GroupCall] = [], linked: Bool = false
+    answering body: String?, deadCircuits: Int = 0, calls: [GroupCall] = []
   ) throws -> GroupCallManager {
     let route = FixedRoute(body: body, deadCircuits: deadCircuits)
     return GroupCallManager(
@@ -169,7 +167,7 @@ struct GroupCallRequestTests {
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
       makeChannel: { _ in NoChannel() }, system: NoSystem(), seats: RootSeats(),
       isOnMailbox: { _ in false }, firstWriteHeld: { _ in false }, keepPairsHeld: {},
-      releasePairs: {}, isLinked: { linked }, introduce: { _ in },
+      releasePairs: {}, introduce: { _ in true },
       leavesTor: { true }, isLocked: { false })
   }
 }
@@ -201,6 +199,7 @@ struct NoOutbox: GroupCallOutbox {
   func oweGroupCallStart(_ start: GroupCallStartBody) async throws {}
   func oweGroupCallEnd(groupId: String, callId: String) async throws {}
   func flushGroupCalls() async {}
+  func groupStartLeft(_ callId: String) async -> Bool { true }
 }
 
 private struct NoChannel: GroupCallKeyChannel {

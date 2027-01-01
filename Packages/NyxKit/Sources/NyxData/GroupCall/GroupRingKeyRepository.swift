@@ -7,7 +7,8 @@ import NyxProtocol
 import os
 
 /// The ring keys of a group call (`docs/protocols/group-calls.md`, "Ring wake"): the key of each of
-/// our group DIDs, handed to the members in `gcall-ring-key` frames, and the keys the members
+/// our group DIDs, a linked device's under its own, handed to the members in `gcall-ring-key`
+/// and `gcall-ring-key-device` frames, and the keys the members
 /// handed us, which the starter of a call derives each member's ring token from.
 ///
 /// While the database is open, three watches started by `start()` keep them current:
@@ -18,6 +19,9 @@ import os
 /// - A change to whether a chat rings (a mute set, cleared or run out, a hide, a group growing past
 ///   `GroupCallLimits.ringMaxMembers` or back) advertises our DID in it again, so the mediator
 ///   wakes the device for a ring only while the chat rings.
+///
+/// At Maximum our keys are taken back and each group DID is advertised once more, now as not
+/// callable; the way back down makes new ones. A DID on a mailbox has none.
 public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
   private struct State: Sendable {
     var watches: Task<Void, Never>?
@@ -37,6 +41,12 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
   private let sessionsReady: @Sendable () -> AsyncStream<SessionReady>
   private let readvertise: @Sendable (String) async -> Void
   private let clock: any NyxClock
+  /// Whether `did` is a mailbox, or cannot be told from one.
+  private let isMailbox: @Sendable (String) async -> Bool
+  /// Whether the level is Maximum, nil while it is not read yet.
+  private let isMaximum: @Sendable () -> Bool?
+  /// A value at each change of the level.
+  private let levels: @Sendable () -> AsyncStream<Bool>
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let log = NyxLog(.chat)
 
@@ -44,8 +54,14 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     store: GroupRingKeyStore, groupMembers: GroupMemberStore, mailboxes: MailboxStore,
     devices: DeviceDirectory?, outbox: @escaping @Sendable () -> ControlOutboxRepositoryImpl,
     sessionsReady: @escaping @Sendable () -> AsyncStream<SessionReady>,
-    readvertise: @escaping @Sendable (String) async -> Void, clock: any NyxClock
+    readvertise: @escaping @Sendable (String) async -> Void, clock: any NyxClock,
+    isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
+    isMaximum: @escaping @Sendable () -> Bool? = { false },
+    levels: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { _ in } }
   ) {
+    self.isMailbox = isMailbox
+    self.isMaximum = isMaximum
+    self.levels = levels
     self.store = store
     self.groupMembers = groupMembers
     self.mailboxes = mailboxes
@@ -62,6 +78,7 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     held.1?.cancel()
   }
 
+  /// `from` is the DID the key is filed under: a member's, or that of the linked device of one.
   /// The first key of `from` has ours go to it once more (`GroupRingKeyStore.acceptPeerKey`).
   public func applyRingKey(_ body: GroupRingKeyBody, from: String) async throws -> Bool {
     let root = try await devices.rootOf(from)
@@ -69,7 +86,8 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
       return false
     }
     let taken = try await store.acceptPeerKey(
-      groupId: body.groupId, did: from, key: body.key, n: body.n)
+      groupId: body.groupId, did: from, key: body.key, n: body.n,
+      latest: clock.currentTimeMillis + GroupCallLimits.ringKeyMaxAheadMs)
     // Apart from the frame's handling: a key made anew waits for the mediator's answer
     if taken { Task { await reconcile(body.groupId) } }
     return taken
@@ -87,6 +105,7 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
           group.addTask { await self.watchRosters() }
           group.addTask { await self.watchRings() }
           group.addTask { await self.watchSessions() }
+          group.addTask { await self.watchLevel() }
           _ = await group.next()
           group.cancelAll()
         }
@@ -98,16 +117,58 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
   }
 
   /// Reconciles our key in `groupId`, and advertises our DID there again when the key changed. A
-  /// group that runs on a mailbox is left alone: its DID is not this socket's to ring.
+  /// group that runs on a mailbox is left alone: its DID is not this socket's to ring. At Maximum,
+  /// and before the level is read, no key is made or queued.
   func reconcile(_ groupId: String) async {
+    guard isMaximum() == false else { return }
     do {
-      if try await mailboxes.runsOnMailbox(conversation: groupId) { return }
-      if try await outbox().reconcileGroupRingKey(groupId: groupId) {
+      if try await staysOffMain(groupId) { return }
+      let changed = try await outbox().reconcileGroupRingKey(groupId: groupId)
+      // The level may have gone up while it ran, past the withdrawal
+      if isMaximum() == true {
+        await withdraw()
+      } else if changed {
         await readvertise(groupId)
       }
     } catch is CancellationError {
     } catch {
       log.error("Ring key not reconciled (\(errorTypeName(error)))")
+    }
+  }
+
+  /// Whether the group runs on a mailbox, or the DID this device speaks as there is one.
+  private func staysOffMain(_ groupId: String) async throws -> Bool {
+    if try await mailboxes.runsOnMailbox(conversation: groupId) { return true }
+    guard let root = try await groupMembers.getOurGroupDid(groupId: groupId),
+      let ours = try await devices.speakingDid(root)
+    else { return false }
+    return await isMailbox(ours)
+  }
+
+  private func watchLevel() async {
+    var was: Bool?
+    for await _ in levels() {
+      guard let maximum = isMaximum(), maximum != was else { continue }
+      if maximum {
+        await withdraw()
+      } else if was != nil {
+        await reconcileAll()
+      }
+      was = maximum
+    }
+  }
+
+  private func withdraw() async {
+    do {
+      guard try await store.withdraw() > 0 else { return }
+      // A mailbox is skipped here too: advertising it with the others would tie them in time
+      for groupId in try await groupMembers.getOurGroups() {
+        if try await staysOffMain(groupId) { continue }
+        await readvertise(groupId)
+      }
+    } catch is CancellationError {
+    } catch {
+      log.error("Ring keys not taken back (\(errorTypeName(error)))")
     }
   }
 

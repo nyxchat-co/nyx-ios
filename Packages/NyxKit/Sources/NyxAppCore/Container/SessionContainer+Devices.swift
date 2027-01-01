@@ -212,6 +212,12 @@ extension SessionContainer {
         },
         changed: { [unowned self] conversationId in
           try await messageStore.touchSending(conversationId: conversationId)
+        },
+        offMain: { [unowned self] ourDid in
+          if await app.isOnMailbox(ourDid) { return true }
+          guard let root = try? await deviceDirectory.rootOf(ourDid) else { return true }
+          if root.utf8.elementsEqual(ourDid.utf8) { return false }
+          return await app.isOnMailbox(root)
         })
     }
   }
@@ -234,7 +240,11 @@ extension SessionContainer {
           requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats,
           releaseLists: { [unowned self] conversationId in
             try await controlOutboxRepository.releaseDevices(conversationId: conversationId)
-          }),
+          },
+          ourGroupDid: { [unowned self] id in
+            try await groupMemberStore.getOurGroupDid(groupId: id)
+          },
+          isOnMailbox: { [unowned self] in await app.isOnMailbox($0) }),
         anonymity: app.maximumAnonymity,
         arrival: app.historyArrival,
         announced: { [unowned self] conversationId, result in

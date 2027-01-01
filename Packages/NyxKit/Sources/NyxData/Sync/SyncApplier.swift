@@ -1,4 +1,5 @@
 import Foundation
+import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -57,6 +58,12 @@ public struct SyncEffects: Sendable {
   /// Another device of ours turned down, or joined, a call of the chat: nothing rings for it here.
   public var callHandled:
     @Sendable (_ conversationId: String, _ word: CallHandledBody) async -> Void
+  /// A group call another device of ours started, under our group DID `ourDid`: recorded as our
+  /// own, and nothing rings for it.
+  public var groupCallStarted:
+    @Sendable (
+      _ start: GroupCallStartBody, _ ourDid: String, _ conversationId: String, _ at: Int64
+    ) async throws -> Void
   /// Queues `item`, which the linked device `deviceId` sent and this main device took, for the
   /// other linked devices (`SyncOutbox.passOn`).
   public var passOn: @Sendable (_ item: SyncItem, _ deviceId: String) async throws -> Void
@@ -94,8 +101,13 @@ public struct SyncEffects: Sendable {
     takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false },
     makeAvatar: @escaping @Sendable (Data) async -> Data? = { _ in nil },
     takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in },
-    retellPicture: @escaping @Sendable (String?) async -> Void = { _ in }
+    retellPicture: @escaping @Sendable (String?) async -> Void = { _ in },
+    groupCallStarted:
+      @escaping @Sendable (GroupCallStartBody, String, String, Int64) async throws -> Void = {
+        _, _, _, _ in
+      }
   ) {
+    self.groupCallStarted = groupCallStarted
     self.retellPicture = retellPicture
     self.makeAvatar = makeAvatar
     self.takeAvatar = takeAvatar
@@ -513,6 +525,11 @@ public final class SyncApplier: SyncFramesRepository {
     case DIDCommType.groupMembers.rawValue:
       guard body.objectValue?.optString("group_id") == conv else { return false }
       try await effects.members(payload)
+    case DIDCommType.gcallStart.rawValue:
+      guard let start = GroupCallStartBody.decode(body),
+        KotlinText.equals(start.groupId, record.id)
+      else { return false }
+      try await effects.groupCallStarted(start, ourDid, record.id, created)
     case DIDCommType.groupInfo.rawValue:
       guard let info = ProfileCodec.parseGroupInfo(body), info.groupId == conv else {
         return false

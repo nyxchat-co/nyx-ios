@@ -84,6 +84,46 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
+  /// Our key in `groupId` goes on under a higher `n`. Who was sent it stays known: they hold it
+  /// still, and its leaver still gets a new one made.
+  public func renumber(groupId: String, did: String, n: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_ring_keys SET n = ? WHERE group_id = ? AND did = ?",
+        arguments: [n, groupId, did])
+    }
+  }
+
+  /// Whether the `n` of our key in `groupId` is to be raised now. A note in `sync_revs` keeps when:
+  /// `first` after the first look and `next` after each raise, drawn for each group on its own.
+  public func takeRaise(
+    groupId: String, now: Int64, first: ClosedRange<Int64>, next: ClosedRange<Int64>,
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
+  ) async throws -> Bool {
+    try await database.write { db in
+      let note = "ring-key:\(groupId)"
+      let kept = try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [note])
+      // A clock set back leaves a time no draw gives
+      let due = kept.flatMap { $0 - now <= next.upperBound ? $0 : nil }
+      if let due, now < due { return false }
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [note, now + draw(due == nil ? first : next)])
+      return due != nil
+    }
+  }
+
+  /// What was queued to `did` was refused: it is owed again. Not NULL, as the member may hold the
+  /// key from before, and our key must be made anew when it leaves.
+  public func markUnsent(groupId: String, did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_ring_keys SET sent_n = 0 WHERE group_id = ? AND did = ?",
+        arguments: [groupId, did])
+    }
+  }
+
   public func delete(groupId: String, dids: [String]) async throws {
     guard !dids.isEmpty else { return }
     try await database.write { db in
@@ -123,10 +163,18 @@ public struct GroupRingKeyStore: Sendable {
   /// that the DID may hold ours, so ours is made anew when it leaves meanwhile. A later key is
   /// answered with nothing: the answer would tell the member that this phone is on.
   ///
+  /// An `n` above `latest`, the highest taken now, is kept as `latest`, and a key kept with a
+  /// higher one than that gives way.
+  ///
   /// - Returns: whether it was taken.
-  public func acceptPeerKey(groupId: String, did: String, key: Data, n: Int64) async throws -> Bool
-  {
+  public func acceptPeerKey(
+    groupId: String, did: String, key: Data, n: Int64, latest: Int64 = .max
+  ) async throws -> Bool {
     try await database.write { db in
+      // One cut down to `latest` stands over another cut to the same millisecond too
+      try db.execute(
+        sql: "UPDATE group_ring_keys SET n = 0 WHERE group_id = ? AND did = ? AND n > ?",
+        arguments: [groupId, did, n >= latest ? latest - 1 : latest])
       try db.execute(
         sql: """
           INSERT INTO group_ring_keys (group_id, did, key, n, sent_n) VALUES (?, ?, ?, ?, NULL) \
@@ -134,8 +182,24 @@ public struct GroupRingKeyStore: Sendable {
           sent_n = CASE WHEN sent_n IS NOT NULL AND group_ring_keys.n IS NULL THEN 0 ELSE sent_n END \
           WHERE group_ring_keys.n IS NULL OR group_ring_keys.n < excluded.n
           """,
-        arguments: [groupId, did, key, n])
+        arguments: [groupId, did, key, min(n, latest)])
       return db.changesCount > 0
+    }
+  }
+
+  /// Takes our own keys back, a linked device's under its own DIDs, while their `n` stays, so the
+  /// next one is above it.
+  ///
+  /// - Returns: how many groups had one.
+  public func withdraw() async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_ring_keys SET key = NULL WHERE key IS NOT NULL AND did IN (\
+          SELECT group_did FROM group_members WHERE is_self = 1 \
+          UNION SELECT device_did FROM devices WHERE this_device = 1)
+          """)
+      return db.changesCount
     }
   }
 

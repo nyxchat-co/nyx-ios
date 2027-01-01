@@ -168,6 +168,9 @@ public protocol RootOps: Sendable {
   /// listen or is serving one already.
   func history() async -> String?
 
+  /// Whether the chat still speaks from its mailbox, or may: it sends no list on an ask.
+  func staysOffMain(conversationId: String) async -> Bool
+
   /// Sends the device lists still queued for the chat `conversationId`; the recipients whose list
   /// is still queued after.
   func announce(conversationId: String) async throws -> [String]

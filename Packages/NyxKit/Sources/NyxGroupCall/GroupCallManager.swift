@@ -49,10 +49,12 @@ public struct GroupCallMemberInfo: Sendable, Equatable {
 /// a call button then goes, under the same system call, to a call of the group that is on, or
 /// to a new one.
 ///
-/// Only the main device starts a call; a linked one joins. Another device of our account in the
-/// room is somebody: it is never shown, but a joiner waits with it and no end is told over its
-/// head. An app from before device seats drops what a linked device sends, so while the main device
-/// of a member it asked is in the room and nobody has proved, a linked device waits
+/// A linked device starts and joins calls as the main one does. Before a start leaves, members who
+/// cannot know it yet are told of it; where none can be and no start has left, the call ends as not
+/// ready. Another device of our account in the room is somebody: it is never shown, but a joiner
+/// waits with it and no end is told over its head. An app from before device seats drops what a
+/// linked device sends, so while the main device of a member it asked is in the room and nobody has
+/// proved, a linked device waits
 /// `GroupCallLimits.proofAskedMs` from its first connection, and after
 /// `GroupCallLimits.outdatedAfterMs` names the member until a seat of theirs proves.
 public actor GroupCallManager {
@@ -254,11 +256,10 @@ public actor GroupCallManager {
   /// What a pair made in the room of a call is owed waits until after it.
   private let keepPairsHeld: @Sendable () -> Void
   private let releasePairs: @Sendable () async -> Void
-  /// Whether this is a linked device, which starts no group call and joins one that is on.
-  public nonisolated let isLinked: @Sendable () async -> Bool
   /// Has the members of a group told of this device before it takes a seat among them, where it is a
-  /// linked one they cannot know yet (`Introductions`). The join goes on whatever came of it.
-  private let introduce: @Sendable (_ groupId: String) async -> Void
+  /// linked one they cannot know yet (`Introductions`). False when none of them can know it after
+  /// that. A join goes on whatever came of it.
+  private let introduce: @Sendable (_ groupId: String) async -> Bool
   /// Whether the app is locked at this moment; a park is no lock.
   private let isLocked: @Sendable () -> Bool
   private let leavesTor: @Sendable () -> Bool
@@ -308,8 +309,7 @@ public actor GroupCallManager {
     firstWriteHeld: @escaping @Sendable (_ did: String) async -> Bool,
     keepPairsHeld: @escaping @Sendable () -> Void,
     releasePairs: @escaping @Sendable () async -> Void,
-    isLinked: @escaping @Sendable () async -> Bool,
-    introduce: @escaping @Sendable (_ groupId: String) async -> Void,
+    introduce: @escaping @Sendable (_ groupId: String) async -> Bool,
     leavesTor: @escaping @Sendable () -> Bool,
     isLocked: @escaping @Sendable () -> Bool,
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
@@ -337,7 +337,6 @@ public actor GroupCallManager {
     self.firstWriteHeld = firstWriteHeld
     self.keepPairsHeld = keepPairsHeld
     self.releasePairs = releasePairs
-    self.isLinked = isLinked
     self.introduce = introduce
     self.leavesTor = leavesTor
     self.isLocked = isLocked
@@ -396,7 +395,6 @@ public actor GroupCallManager {
     isWanted: @escaping @Sendable () -> Bool = { true }
   ) async -> GroupCallEntry {
     await entering(isWanted: isWanted) {
-      if await isLinked() { return .failed(.mainDeviceOnly) }
       if await isBusy(nil) { return .failed(.busy) }
       return await open(
         groupId: groupId, controls: GroupCallControls(camera: video), video: video, warned: warned,
@@ -440,7 +438,11 @@ public actor GroupCallManager {
     guard let context = await context(groupId), context.members.count > 1 else {
       return .failed(.unavailable)
     }
-    guard let place = await place(in: context) else { return .failed(.unavailable) }
+    // A linked device the group has no DID of, or one that may not write from it yet, has no seat
+    // to start from
+    guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
+      return .failed(.notReady)
+    }
     if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     let before = (try? await store.live(groupId: groupId)) ?? []
     guard isWanted() else { return .replaced }
@@ -456,7 +458,8 @@ public actor GroupCallManager {
       call: call, secret: secret, context: context, place: place, origin: nil, warned: warned,
       adopting: system, isReplacement: system != nil)
     run.before = Set(before.map(\.callId))
-    run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
+    // The room is opened as the seat: the group's root is the main device's to name, and its queue
+    run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: place.seatDid) }
     return await begin(run, controls: controls)
   }
 
@@ -494,7 +497,8 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
     guard let context = await context(call.groupId) else { return .failed(.unavailable) }
-    await introduce(call.groupId)
+    // The members are to know a linked device before it takes a seat; the join goes on either way
+    _ = await introduce(call.groupId)
     guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
       return .failed(.notReady)
     }
@@ -1151,7 +1155,6 @@ public actor GroupCallManager {
         callId: found, warned: run.warned, from: .callButton(video: controls.camera),
         replacing: run)
     }
-    if await isLinked() { return .failed(.mainDeviceOnly) }
     return await open(
       groupId: run.call.groupId, controls: controls, video: controls.camera, warned: run.warned,
       adopting: run.uuid)
@@ -1199,8 +1202,33 @@ public actor GroupCallManager {
     run.startAnnounced = true
     // Hung up while it was stored, when there was no start to end yet
     if case .concluded = run.ending { await closeIfEmpty(run) }
-    await outbox.flushGroupCalls()
+    // Apart from the connect, which waits for neither the ask nor the send
+    Task { [id = run.id] in await sendStart(call, of: id) }
     return true
+  }
+
+  /// Has the start just owed leave. A member drops a start and a ring from a device no list of ours
+  /// names to it, so members who cannot know a linked one yet are told first. Asked only now, so a
+  /// start that fails sends no list that would wake a contact for nothing.
+  private func sendStart(_ call: GroupCall, of id: UUID) async {
+    let known = await introduce(call.groupId)
+    await outbox.flushGroupCalls()
+    // With no member told, as for a device just linked whose main one is out of reach, nobody
+    // would ever come
+    if !known, await !outbox.groupStartLeft(call.callId) { await notAnnounced(call, of: id) }
+  }
+
+  /// Ends the call `id` that no member was told of, and takes back the start that still waits.
+  private func notAnnounced(_ call: GroupCall, of id: UUID) async {
+    guard let run = latest(id) else { return }
+    switch run.machine.state.phase {
+    case .joining, .active, .reconnecting: break
+    case .idle, .ended: return
+    }
+    // Nothing is left to end for the group: a hang-up from here on tells it nothing
+    run.startAnnounced = false
+    await endForGroup(call)
+    await handle(.failed(.notReady), of: run)
   }
 
   private func requestGrant(_ run: Run) async {
@@ -1378,6 +1406,10 @@ public actor GroupCallManager {
     guard failure == nil || (failure == .gone && run.ending != .concluded(toldOver: true)),
       run.room == .unknown || run.room == .alone, !call.own || run.startAnnounced
     else { return }
+    await endForGroup(call)
+  }
+
+  private func endForGroup(_ call: GroupCall) async {
     do {
       _ = try await store.end(callId: call.callId, at: nowMs())
     } catch {
