@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxPersistence
 import NyxProtocol
@@ -8,6 +9,7 @@ import os
 
 @testable import NyxData
 @testable import NyxFoundation
+@testable import NyxPersistence
 
 /// `SyncOutbox`: what the person does here is queued for each other device of the account, and goes
 /// on the link pair.
@@ -43,6 +45,21 @@ struct SyncOutboxTests {
       OwnDeviceRecord(
         id: id, name: id, platform: "ios", main: main, linkOurDid: "our-\(id)",
         linkPeerDid: "peer-\(id)"))
+  }
+
+  @Test("a pass drops the times kept for the ring key of a group that is gone")
+  func ringKeyTimesGoAtAPass() async throws {
+    try await link("d2")
+    try await storage.database.write { db in
+      try db.execute(sql: "INSERT INTO sync_revs (key, rev) VALUES ('ring-key:gone', 1)")
+    }
+
+    await outbox.flush()
+
+    let kept = try await storage.database.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_revs WHERE key = 'ring-key:gone'")
+    }
+    #expect(kept == 0)
   }
 
   @Test("two marks at once leave one queued read, which names the messages of both")

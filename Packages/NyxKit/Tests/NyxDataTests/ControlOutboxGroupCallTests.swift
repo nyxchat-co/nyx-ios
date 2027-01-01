@@ -267,7 +267,7 @@ struct ControlOutboxGroupCallTests {
     #expect(frame.optString("from") == Self.groupMe)
     let body = try #require(GroupRingKeyBody.decode(frame.opt("body")))
     #expect(body.key == (try await keys.key(groupId: "g1", did: Self.groupMe)))
-    #expect(body.n == Self.hour)
+    #expect(body.n == Self.hour + GroupCallLimits.ringKeyMaxAheadMs + 1)
   }
 
   @Test("a ring key frame that was refused is owed again")
@@ -284,16 +284,8 @@ struct ControlOutboxGroupCallTests {
     #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
   }
 
-  @Test(
-    "where a linked device was listed the main device keeps its key and raises its n in time",
-    // A group of three is queued the key again, one of nine is queued nothing
-    arguments: [0, 6])
-  func raisedWhereALinkedDeviceWas(more: Int) async throws {
-    for index in 0..<more {
-      try await db.groupMembers.insertMember(
-        GroupMemberRecord(
-          groupId: "g1", groupDid: "did:peer:2.EzMore\(index)", displayName: "More", addedAt: 1))
-    }
+  @Test("where a linked device was listed the main device keeps its key and raises its n in time")
+  func raisedWhereALinkedDeviceWas() async throws {
     let keys = GroupRingKeyStore(database: db.database)
     try await listADevice(under: Self.groupMe)
     // The shortest time every draw allows
@@ -315,13 +307,9 @@ struct ControlOutboxGroupCallTests {
     #expect(try await outbox.reconcileGroupRingKey(groupId: "g1") == false)
     #expect(try await own()?.n == raised)
     #expect(try await own()?.key == key)
-    #expect(
-      try await owed
-        == (more == 0 ? ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"] : []))
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
     // Who holds the key is not forgotten, or a leaver would keep one that still rings
-    #expect(
-      try await keys.rows(groupId: "g1").first { $0.did == Self.ana }?.sentN
-        == (more == 0 ? raised : Self.now))
+    #expect(try await keys.rows(groupId: "g1").first { $0.did == Self.ana }?.sentN == raised)
     clock.advance(by: .seconds(4 * 24 * 60 * 60))
     _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
     #expect(try await own()?.n == raised)
@@ -363,7 +351,7 @@ struct ControlOutboxGroupCallTests {
       for (group, me) in [("g1", Self.groupMe), ("g2", otherMe)] {
         _ = try await outbox.reconcileGroupRingKey(groupId: group)
         let n = try #require(try await keys.rows(groupId: group).first { $0.did == me }?.n)
-        raised.append(n > Self.now ? n : 0)
+        raised.append(n > Self.hour + day + 1 ? n : 0)
       }
       return raised
     }
@@ -376,6 +364,127 @@ struct ControlOutboxGroupCallTests {
     let first = GroupCallLimits.ringKeyFirstRaiseMs
     let next = GroupCallLimits.ringKeyRaiseMs
     #expect(asked.withLock { $0 } == [first, first, next, next, next])
+  }
+
+  @Test(
+    "the account raises one group's n a day, the one that has waited longest, and a leaver waits for none of it"
+  )
+  func oneRaiseADay() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    let otherMe = "did:peer:2.EzOtherMe"
+    try await db.insert(
+      conversationRecord(
+        id: "g2", type: .group, name: "Work",
+        participants: [
+          participant(otherMe, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.ben, "Ben", isCurrentUser: false),
+        ]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "g2", groupDid: otherMe, displayName: "Me", isSelf: true, addedAt: 1))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: Self.ben, displayName: "Ben", addedAt: 1))
+    try await listADevice(under: Self.groupMe)
+    try await listADevice(under: otherMe)
+    // The longest time every draw allows: 5 days to the first raise, 9 between two
+    let outbox = mainOutbox { $0.upperBound }
+    outbox.setGroupRingKeys(keys)
+    let hour = Self.hourMs
+    let day = 24 * hour
+    var numbers: [String: Int64] = [:]
+    /// The groups whose `n` a pass over `groups`, `time` from the start, raised.
+    func raised(after time: Int64, _ groups: [String] = ["g1", "g2"]) async throws -> [String] {
+      clock.setWall(Date(timeIntervalSince1970: Double(Self.now + time) / 1_000))
+      var raised: [String] = []
+      for group in groups {
+        _ = try await outbox.reconcileGroupRingKey(groupId: group, among: groups)
+        let me = group == "g1" ? Self.groupMe : otherMe
+        let n = try #require(try await keys.rows(groupId: group).first { $0.did == me }?.n)
+        if let before = numbers[group], before != n { raised.append(group) }
+        numbers[group] = n
+      }
+      return raised
+    }
+
+    #expect(try await raised(after: 0, ["g1"]) == [])
+    #expect(try await raised(after: hour, ["g2"]) == [])
+    #expect(try await raised(after: 5 * day) == ["g1"])
+    // Due within a day of that raise: it stays due
+    #expect(try await raised(after: 5 * day + hour) == [])
+    #expect(try await raised(after: 6 * day) == ["g2"])
+    // Both due: the one due longer is raised, and the other keeps its place
+    #expect(try await raised(after: 15 * day) == ["g1"])
+    #expect(try await raised(after: 24 * day) == ["g2"])
+
+    try await db.groupMembers.markLeft(
+      groupId: "g1", groupDid: Self.ana, leftAt: Self.now, reason: "LEFT")
+    #expect(try await outbox.reconcileGroupRingKey(groupId: "g1", among: ["g1", "g2"]))
+  }
+
+  @Test("a group of nine takes no raise, however long it has been one of the account's")
+  func largeGroupTakesNoRaise() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    // g1 grows to nine, g2 has five
+    for index in 0..<6 {
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(
+          groupId: "g1", groupDid: "did:peer:2.EzMore\(index)", displayName: "More", addedAt: 1))
+    }
+    let otherMe = "did:peer:2.EzOtherMe"
+    let others = (0..<4).map { "did:peer:2.EzOther\($0)" }
+    try await db.insert(
+      conversationRecord(
+        id: "g2", type: .group, name: "Work",
+        participants: [participant(otherMe, "Me", isCurrentUser: true, role: .owner)]
+          + others.map { participant($0, "Other", isCurrentUser: false) }))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "g2", groupDid: otherMe, displayName: "Me", isSelf: true, addedAt: 1))
+    for did in others {
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(groupId: "g2", groupDid: did, displayName: "Other", addedAt: 1))
+    }
+    try await listADevice(under: Self.groupMe)
+    try await listADevice(under: otherMe)
+    let outbox = mainOutbox { $0.upperBound }
+    outbox.setGroupRingKeys(keys)
+    let hour = Self.hourMs
+    func pass(after time: Int64, _ group: String) async throws {
+      clock.setWall(Date(timeIntervalSince1970: Double(Self.now + time) / 1_000))
+      _ = try await outbox.reconcileGroupRingKey(groupId: group, among: ["g1", "g2"])
+    }
+    func number(_ group: String, _ me: String) async throws -> Int64? {
+      try await keys.rows(groupId: group).first { $0.did == me }?.n
+    }
+    try await pass(after: 0, "g1")
+    try await pass(after: hour, "g2")
+    let large = try await number("g1", Self.groupMe)
+    let small = try #require(try await number("g2", otherMe))
+
+    try await pass(after: 6 * 24 * hour, "g2")
+    try await pass(after: 6 * 24 * hour, "g1")
+
+    #expect(try #require(try await number("g2", otherMe)) > small)
+    #expect(try await number("g1", Self.groupMe) == large)
+  }
+
+  @Test("the times kept for a group's ring key go with its chat")
+  func ringKeyTimesGo() async throws {
+    let keys = [
+      "ring-key:g1", "ring-key-wait:g1", "ring-key-last", "ring-key:gone", "ring-key-wait:gone",
+    ]
+    try await db.database.write { db in
+      for key in keys {
+        try db.execute(sql: "INSERT INTO sync_revs (key, rev) VALUES (?, 1)", arguments: [key])
+      }
+    }
+
+    try await db.deviceStore.pruneRingKeyTimes()
+
+    let kept = try await db.database.read { db in
+      try String.fetchAll(db, sql: "SELECT key FROM sync_revs WHERE key LIKE 'ring-key%'")
+    }
+    #expect(kept.sorted() == ["ring-key-last", "ring-key-wait:g1", "ring-key:g1"])
   }
 
   private func listADevice(under root: String) async throws {

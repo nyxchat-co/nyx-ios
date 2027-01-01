@@ -94,23 +94,86 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
-  /// Whether the `n` of our key in `groupId` is to be raised now. A note in `sync_revs` keeps when:
-  /// `first` after the first look and `next` after each raise, drawn for each group on its own.
+  /// The `sync_revs` key prefix of the time drawn for a group's next raise.
+  static let raiseDuePrefix = "ring-key:"
+  /// And of the time since which a group has waited for a raise that went to another one.
+  static let raiseWaitPrefix = "ring-key-wait:"
+  /// The `sync_revs` key of the account's last raise.
+  private static let lastRaiseKey = "ring-key-last"
+
+  /// Whether `takeRaise` would now get as far as the other groups: the time drawn for `groupId` has
+  /// come and the gap since the account's last raise is over.
+  public func isRaiseDue(groupId: String, now: Int64, next: ClosedRange<Int64>, gap: Int64)
+    async throws -> Bool
+  {
+    try await database.read { db in
+      guard let due = try Self.raiseTime(groupId, now: now, next: next, db), due <= now else {
+        return false
+      }
+      return try !Self.isInGap(now: now, gap: gap, db)
+    }
+  }
+
+  private static func rev(_ key: String, _ db: Database) throws -> Int64? {
+    try Int64.fetchOne(db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [key])
+  }
+
+  /// The time drawn for `group`, or nil where none is: one further ahead than any draw was made by
+  /// a clock since set back.
+  private static func raiseTime(
+    _ group: String, now: Int64, next: ClosedRange<Int64>, _ db: Database
+  ) throws -> Int64? {
+    try rev(raiseDuePrefix + group, db).flatMap { $0 - now <= next.upperBound ? $0 : nil }
+  }
+
+  /// Whether the account's last raise is less than `gap` ago.
+  private static func isInGap(now: Int64, gap: Int64, _ db: Database) throws -> Bool {
+    try rev(lastRaiseKey, db).map { (0..<gap).contains(now - $0) } ?? false
+  }
+
+  /// Whether the `n` of our key in `groupId` is to be raised now. Each group has a time of its own,
+  /// kept in `sync_revs`: `first` after the first look and `next` after each raise. The account
+  /// raises one group in `gap` at most: of those of `among` that are due, the one that has waited
+  /// longest. The others draw a new time and keep their place.
   public func takeRaise(
-    groupId: String, now: Int64, first: ClosedRange<Int64>, next: ClosedRange<Int64>,
-    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
+    groupId: String, among: [String] = [], now: Int64, first: ClosedRange<Int64>,
+    next: ClosedRange<Int64>, gap: Int64, draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
   ) async throws -> Bool {
     try await database.write { db in
-      let note = "ring-key:\(groupId)"
-      let kept = try Int64.fetchOne(
-        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [note])
-      // A clock set back leaves a time no draw gives
-      let due = kept.flatMap { $0 - now <= next.upperBound ? $0 : nil }
-      if let due, now < due { return false }
+      func keep(_ key: String, _ rev: Int64) throws {
+        try db.execute(
+          sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [key, rev])
+      }
+      func due(_ group: String) throws -> Int64? {
+        try Self.raiseTime(group, now: now, next: next, db)
+      }
+      func waitingSince(_ group: String, due: Int64) throws -> Int64 {
+        try Self.rev(Self.raiseWaitPrefix + group, db).flatMap { $0 <= now ? $0 : nil } ?? due
+      }
+      guard let mine = try due(groupId) else {
+        try keep(Self.raiseDuePrefix + groupId, now + draw(first))
+        return false
+      }
+      if now < mine { return false }
+      // It stays due until the gap is over
+      if try Self.isInGap(now: now, gap: gap, db) { return false }
+      let since = try waitingSince(groupId, due: mine)
+      var others: [(group: String, since: Int64)] = []
+      for other in among where other != groupId {
+        guard let theirs = try due(other), theirs <= now else { continue }
+        others.append((other, try waitingSince(other, due: theirs)))
+      }
+      // That one takes it in this pass, and draws for the rest
+      if others.contains(where: { $0.since < since }) { return false }
+      try keep(Self.raiseDuePrefix + groupId, now + draw(next))
       try db.execute(
-        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
-        arguments: [note, now + draw(due == nil ? first : next)])
-      return due != nil
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.raiseWaitPrefix + groupId])
+      try keep(Self.lastRaiseKey, now)
+      for other in others {
+        try keep(Self.raiseDuePrefix + other.group, now + draw(next))
+        try keep(Self.raiseWaitPrefix + other.group, other.since)
+      }
+      return true
     }
   }
 

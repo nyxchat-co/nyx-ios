@@ -1144,6 +1144,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
       try await devices.pruneNewChats()
       try await devices.pruneMovedRoots()
+      try await devices.pruneRingKeyTimes()
     } catch {
       log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
     }

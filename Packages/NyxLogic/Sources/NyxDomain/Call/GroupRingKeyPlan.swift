@@ -8,7 +8,8 @@ import Foundation
 ///   removed, moved or was unlinked) makes a new key with a higher `n`: every row is owed again,
 ///   and the DID is advertised anew so the mediator drops the old verifier.
 /// - `n` is the hour the key was made at, or one above the last, so that members of two of our
-///   groups learn nothing finer of when we made theirs.
+///   groups learn nothing finer of when we made theirs. The first one here goes a day past the
+///   hour and one: a restore starts our numbers anew, and members may hold a raised one.
 /// - Rows of DIDs that are no recipients any more are deleted.
 /// - In a group of at most `GroupCallLimits.ringMaxMembers`, ourselves included, every recipient
 ///   that has not been queued the current key is queued it; a larger group is queued nothing.
@@ -48,7 +49,10 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
     }
     if renewed || raise {
       let hour = now - now % hourMs
-      n = max(n + 1, raise ? hour + GroupCallLimits.ringKeyMaxAheadMs : hour)
+      n =
+        renewed && n == 0
+        ? hour + GroupCallLimits.ringKeyMaxAheadMs + 1
+        : max(n + 1, raise ? hour + GroupCallLimits.ringKeyMaxAheadMs : hour)
     }
     let queue =
       members <= GroupCallLimits.ringMaxMembers

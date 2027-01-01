@@ -298,6 +298,19 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// Drops the times kept for the ring keys of the groups that are gone.
+  public func pruneRingKeyTimes() async throws {
+    try await database.write { db in
+      for prefix in [GroupRingKeyStore.raiseDuePrefix, GroupRingKeyStore.raiseWaitPrefix] {
+        try db.execute(
+          sql: """
+            DELETE FROM sync_revs WHERE key LIKE :prefix || '%' \
+            AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM conversations)
+            """, arguments: ["prefix": prefix])
+      }
+    }
+  }
+
   // MARK: - Moved roots
 
   /// The `sync_revs` key prefix of a root that moved: `moved-root:<old> <new>`. The main device
