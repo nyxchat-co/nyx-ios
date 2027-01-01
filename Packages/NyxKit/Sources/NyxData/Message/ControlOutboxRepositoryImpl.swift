@@ -886,9 +886,15 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       // A member may have filed a linked device's key under us, and keeps the higher `n`
       var raise = false
       if !linked, try await isRaised(groupId) {
+        // The other groups are looked at only when this one could take a raise
         var others: [String] = []
-        for other in among where !KotlinText.equals(other, groupId) {
-          if try await isRaised(other) { others.append(other) }
+        if try await store.isRaiseDue(
+          groupId: groupId, now: now, next: GroupCallLimits.ringKeyRaiseMs,
+          gap: GroupCallLimits.ringKeyRaiseGapMs)
+        {
+          for other in among where !KotlinText.equals(other, groupId) {
+            if try await isRaised(other) { others.append(other) }
+          }
         }
         raise = try await store.takeRaise(
           groupId: groupId, among: others, now: now, first: GroupCallLimits.ringKeyFirstRaiseMs,
@@ -924,12 +930,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
   }
 
-  /// Whether the `n` of our key in `groupId` is raised from time to time: a group under a root a
-  /// linked device was listed under.
+  /// Whether the `n` of our key in `groupId` is raised from time to time: a group that rings, under
+  /// a root a linked device was listed under.
   private func isRaised(_ groupId: String) async throws -> Bool {
     guard let entity = try await conversationStore.getConversationById(groupId),
       KotlinText.equals(entity.type, ConversationType.group.rawValue),
-      let party = try await partyOf(ConversationMapper.toDomainModel(entity))
+      let party = try await partyOf(ConversationMapper.toDomainModel(entity)),
+      try await groupMemberStore.getMemberCount(groupId: groupId) <= GroupCallLimits.ringMaxMembers
     else { return false }
     return try await devices.hadDevices(party.ourDid)
   }

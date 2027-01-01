@@ -142,6 +142,59 @@ struct GroupRingKeyRepositoryTests {
     sessions.finish()
   }
 
+  @Test("a reconcile of one group leaves the day's raise to a group that has waited longer")
+  func raiseGoesToTheGroupThatWaitedLonger() async throws {
+    let groups = [("g2", "did:peer:2.EzMe"), ("g3", "did:peer:2.EzOtherMe")]
+    for (group, me) in groups {
+      try await db.insert(
+        conversationRecord(
+          id: group, type: .group, name: "Work",
+          participants: [
+            participant(me, "Me", isCurrentUser: true, role: .owner),
+            participant(Self.ana, "Ana", isCurrentUser: false),
+          ]))
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(groupId: group, groupDid: me, displayName: "Me", isSelf: true, addedAt: 1)
+      )
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(groupId: group, groupDid: Self.ana, displayName: "Ana", addedAt: 1))
+      _ = try await db.deviceStore.apply(
+        DeviceListRecord(rootDid: me, own: true, version: 1, tag: "t", blob: Data()),
+        devices: [
+          DeviceRecord(rootDid: me, deviceDid: me + "-tablet", ik: Data(repeating: 1, count: 32))
+        ], now: 1)
+    }
+    let clock = ManualClock(wallMillis: Self.now)
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox, transaction: GRDBTransactionRunner(database: db.database),
+      wire: ScriptedControlWire(), devices: db.devices, removePacked: { _ in }, clock: clock,
+      log: RecordingLogSink().log(.chat), draw: { $0.upperBound })
+    outbox.setGroupRingKeys(keys)
+    let repository = GroupRingKeyRepository(
+      store: keys, groupMembers: db.groupMembers, mailboxes: MailboxStore(database: db.database),
+      devices: nil, outbox: { outbox }, sessionsReady: { AsyncStream { $0.finish() } },
+      readvertise: { _ in }, clock: clock)
+    func number(_ group: String) async throws -> Int64? {
+      let me = try #require(groups.first { $0.0 == group }).1
+      return try await keys.rows(groupId: group).first { $0.did == me }?.n
+    }
+    // g2 is looked at first, so its time comes first
+    await repository.reconcile("g2")
+    clock.advance(by: .seconds(60 * 60))
+    await repository.reconcile("g3")
+    let longer = try #require(try await number("g2"))
+    let shorter = try #require(try await number("g3"))
+    clock.advance(by: .seconds(6 * 24 * 60 * 60))
+
+    await repository.reconcile("g3")
+    #expect(try await number("g3") == shorter)
+    await repository.reconcile("g2")
+    #expect(try #require(try await number("g2")) > longer)
+  }
+
   @Test("a key made as the level went to Maximum is taken back at once")
   func maximumDuringAReconcile() async throws {
     let me = "did:peer:2.EzMe"

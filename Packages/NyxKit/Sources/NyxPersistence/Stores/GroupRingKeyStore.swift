@@ -101,6 +101,36 @@ public struct GroupRingKeyStore: Sendable {
   /// The `sync_revs` key of the account's last raise.
   private static let lastRaiseKey = "ring-key-last"
 
+  /// Whether `takeRaise` would now get as far as the other groups: the time drawn for `groupId` has
+  /// come and the gap since the account's last raise is over.
+  public func isRaiseDue(groupId: String, now: Int64, next: ClosedRange<Int64>, gap: Int64)
+    async throws -> Bool
+  {
+    try await database.read { db in
+      guard let due = try Self.raiseTime(groupId, now: now, next: next, db), due <= now else {
+        return false
+      }
+      return try !Self.isInGap(now: now, gap: gap, db)
+    }
+  }
+
+  private static func rev(_ key: String, _ db: Database) throws -> Int64? {
+    try Int64.fetchOne(db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [key])
+  }
+
+  /// The time drawn for `group`, or nil where none is: one further ahead than any draw was made by
+  /// a clock since set back.
+  private static func raiseTime(
+    _ group: String, now: Int64, next: ClosedRange<Int64>, _ db: Database
+  ) throws -> Int64? {
+    try rev(raiseDuePrefix + group, db).flatMap { $0 - now <= next.upperBound ? $0 : nil }
+  }
+
+  /// Whether the account's last raise is less than `gap` ago.
+  private static func isInGap(now: Int64, gap: Int64, _ db: Database) throws -> Bool {
+    try rev(lastRaiseKey, db).map { (0..<gap).contains(now - $0) } ?? false
+  }
+
   /// Whether the `n` of our key in `groupId` is to be raised now. Each group has a time of its own,
   /// kept in `sync_revs`: `first` after the first look and `next` after each raise. The account
   /// raises one group in `gap` at most: of those of `among` that are due, the one that has waited
@@ -110,19 +140,15 @@ public struct GroupRingKeyStore: Sendable {
     next: ClosedRange<Int64>, gap: Int64, draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
   ) async throws -> Bool {
     try await database.write { db in
-      func read(_ key: String) throws -> Int64? {
-        try Int64.fetchOne(db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [key])
-      }
       func keep(_ key: String, _ rev: Int64) throws {
         try db.execute(
           sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [key, rev])
       }
-      // One further ahead than any draw was made by a clock since set back
       func due(_ group: String) throws -> Int64? {
-        try read(Self.raiseDuePrefix + group).flatMap { $0 - now <= next.upperBound ? $0 : nil }
+        try Self.raiseTime(group, now: now, next: next, db)
       }
       func waitingSince(_ group: String, due: Int64) throws -> Int64 {
-        try read(Self.raiseWaitPrefix + group).flatMap { $0 <= now ? $0 : nil } ?? due
+        try Self.rev(Self.raiseWaitPrefix + group, db).flatMap { $0 <= now ? $0 : nil } ?? due
       }
       guard let mine = try due(groupId) else {
         try keep(Self.raiseDuePrefix + groupId, now + draw(first))
@@ -130,7 +156,7 @@ public struct GroupRingKeyStore: Sendable {
       }
       if now < mine { return false }
       // It stays due until the gap is over
-      if let last = try read(Self.lastRaiseKey), (0..<gap).contains(now - last) { return false }
+      if try Self.isInGap(now: now, gap: gap, db) { return false }
       let since = try waitingSince(groupId, due: mine)
       var others: [(group: String, since: Int64)] = []
       for other in among where other != groupId {
