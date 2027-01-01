@@ -602,6 +602,38 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// The account's name and level, queued once more for `deviceId` alone, for one that lost the
+  /// item that told them. The revision is the one already held, so a device that has both sees no
+  /// change, and only what that revision can stand for goes: the name where it says when it was
+  /// chosen, and the level as it was told, while it is the one in force (`levelInForce`, nil for a
+  /// guess). Nothing is sent here. False when storage failed.
+  func queueSettingsAgain(deviceId: String, levelInForce: String?) async -> Bool {
+    do {
+      return try await numbering.withLock {
+        // With none held, nothing was ever told
+        guard let rev = try await store.rev("settings") else { return true }
+        let nameRev = try await store.accountNameRev()
+        let name: String? = if nameRev != nil { try await store.accountName() } else { nil }
+        let told = try await devices.sentLevel()
+        let level = levelInForce.flatMap { inForce in
+          PrivacyLevel(backupName: inForce).flatMap(PrivacyLevel.allCases.firstIndex(of:)) == told
+            ? inForce : nil
+        }
+        if name == nil && level == nil { return true }
+        return await queueFor(
+          deviceId: deviceId,
+          items: [
+            .settings(
+              SyncSettingsState(
+                rev: rev, name: name, level: level, nameRev: name == nil ? nil : nameRev))
+          ], send: .later)
+      }
+    } catch {
+      log.warning("A settings item could not be queued: \(errorTypeName(error))")
+      return false
+    }
+  }
+
   private func queueSettings(_ state: SyncSettingsState) async {
     let own = await ownDevices()
     let isLinked = own.contains(where: \.main)

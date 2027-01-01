@@ -32,18 +32,20 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
   private let deviceStore: DeviceStore?
   private let mailboxStore: MailboxStore?
   private let ringKeys: GroupRingKeyStore?
+  private let mayCall: @Sendable (String) async -> Bool
   private let now: @Sendable () -> Int64
 
   public init(
     conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
     callStore: GRDBCallStore? = nil, deviceStore: DeviceStore? = nil,
-    mailboxStore: MailboxStore? = nil, ringKeys: GroupRingKeyStore? = nil
+    mailboxStore: MailboxStore? = nil, ringKeys: GroupRingKeyStore? = nil,
+    mayCall: @escaping @Sendable (String) async -> Bool = { _ in true }
   ) {
     let clock = SystemClock()
     self.init(
       conversationStore: conversationStore, groupMemberStore: groupMemberStore,
       callStore: callStore, deviceStore: deviceStore, mailboxStore: mailboxStore,
-      ringKeys: ringKeys, now: { clock.currentTimeMillis })
+      ringKeys: ringKeys, mayCall: mayCall, now: { clock.currentTimeMillis })
   }
 
   init(
@@ -53,6 +55,7 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
     deviceStore: DeviceStore? = nil,
     mailboxStore: MailboxStore? = nil,
     ringKeys: GroupRingKeyStore? = nil,
+    mayCall: @escaping @Sendable (String) async -> Bool = { _ in true },
     now: @escaping @Sendable () -> Int64
   ) {
     self.conversationStore = conversationStore
@@ -61,6 +64,7 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
     self.deviceStore = deviceStore
     self.mailboxStore = mailboxStore
     self.ringKeys = ringKeys
+    self.mayCall = mayCall
     self.now = now
   }
 
@@ -116,7 +120,11 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
       try await deviceStore?.thisDevices().first(where: { $0.deviceDid == deviceOrRoot })?.rootDid
       ?? deviceOrRoot
     let did = try await mailboxStore?.ownDidOfMove(to: root) ?? root
-    if let row = try await ownRow(did, type: .direct) { return await direct(row) }
+    // A DID of a linked device that no call is taken from is not advertised as one to ring
+    let refused: Bool = if root == deviceOrRoot { false } else { !(await mayCall(deviceOrRoot)) }
+    if let row = try await ownRow(did, type: .direct) {
+      return await direct(row, takesCalls: !refused)
+    }
     guard
       let groupId = try await groupMemberStore.findAllRowsByGroupDid(did)
         .first(where: { $0.isSelf })?.groupId,
@@ -126,7 +134,8 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
     // chat's DID: a sleeping app is woken only by a VoIP push (`docs/protocols/group-calls.md`,
     // "Ring wake")
     let chat = AdvertiseAttrs.of(.chat, muted: group.mutedUntil == .max)
-    guard callStore != nil, let key = try await ringKeys?.key(groupId: groupId, did: deviceOrRoot)
+    guard !refused, callStore != nil,
+      let key = try await ringKeys?.key(groupId: groupId, did: deviceOrRoot)
     else { return chat }
     let rings =
       try await groupMemberStore.getMemberCount(groupId: groupId) <= GroupCallLimits.ringMaxMembers
@@ -142,11 +151,11 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
   /// muted, so a message of theirs wakes no device with an alert. So is the DID of a chat muted for
   /// always; a timed mute keeps the message wake and drops only `ring`, and the advertise watch
   /// sends the DID again when it ends.
-  private func direct(_ row: Conversation) async -> AdvertiseAttrs? {
+  private func direct(_ row: Conversation, takesCalls: Bool = true) async -> AdvertiseAttrs? {
     switch row.status {
     case .active:
       let chat = AdvertiseAttrs.of(.chat, muted: row.mutedUntil == .max || row.blocked)
-      guard callStore != nil, !row.blocked,
+      guard callStore != nil, takesCalls, !row.blocked,
         let peer = row.participants.first(where: { !$0.isCurrentUser })?.userId
       else { return chat }
       return chat.callable(

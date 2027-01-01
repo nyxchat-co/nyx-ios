@@ -11,15 +11,18 @@ public struct ChatSetups: ChatSetupDirectory {
   private let store: DeviceStore
   private let anonymity: any MaximumAnonymityRepository
   private let isMailbox: @Sendable (_ did: String) async -> Bool
+  private let mayCall: @Sendable (_ did: String) async -> Bool
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, anonymity: any MaximumAnonymityRepository,
-    isMailbox: @escaping @Sendable (String) async -> Bool
+    isMailbox: @escaping @Sendable (String) async -> Bool,
+    mayCall: @escaping @Sendable (String) async -> Bool = { _ in true }
   ) {
     self.store = store
     self.anonymity = anonymity
     self.isMailbox = isMailbox
+    self.mayCall = mayCall
   }
 
   public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
@@ -36,6 +39,20 @@ public struct ChatSetups: ChatSetupDirectory {
         if await shows(chat, atMaximum: atMaximum) { shown.insert(id) }
       }
       return shown
+    }
+  }
+
+  /// With `mayCall`, which is `LinkedCallRule.allows`, asked of the DID of this device.
+  public func observeNoCall() -> AsyncStream<Set<String>> {
+    atLevel(store.observeCallChats()) { chats, atMaximum in
+      var none: Set<String> = []
+      for (id, chat) in chats.missing {
+        if await shows(chat, atMaximum: atMaximum) { none.insert(id) }
+      }
+      for (id, did) in chats.ownDids {
+        if !(await mayCall(did)) { none.insert(id) }
+      }
+      return none
     }
   }
 

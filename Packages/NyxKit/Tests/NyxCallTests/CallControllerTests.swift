@@ -383,6 +383,7 @@ private let linkedPeer = CallPeer(
 private struct LinkedDevices: CallDevices {
   func peerDids(_ root: String) async -> [String] { [root] }
   func ourDid(_ root: String) async -> String? { ownDevice }
+  func mayCall(from wireDid: String) async -> Bool { true }
 }
 
 /// What is written on the mailbox links, and from which DID; a TURN request is answered.

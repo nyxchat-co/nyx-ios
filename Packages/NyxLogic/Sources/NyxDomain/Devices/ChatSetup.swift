@@ -16,6 +16,14 @@ public protocol ChatSetupDirectory: Sendable {
 
   /// Whether the chat `conversationId` has such a reason now.
   func isNotReady(_ conversationId: String) async -> Bool
+
+  /// The chats no call is offered in here: those of `observeNotReady`, and any this device may not
+  /// call from.
+  func observeNoCall() -> AsyncStream<Set<String>>
+}
+
+extension ChatSetupDirectory {
+  public func observeNoCall() -> AsyncStream<Set<String>> { observeNotReady() }
 }
 
 /// `ChatSetupDirectory.observe(_:)`.

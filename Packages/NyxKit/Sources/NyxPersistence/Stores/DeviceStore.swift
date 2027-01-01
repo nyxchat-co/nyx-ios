@@ -41,6 +41,16 @@ public struct ChatWithoutDevice: Sendable, Equatable {
   }
 }
 
+/// What the chats of a linked device offer a call by.
+public struct CallChats: Sendable, Equatable {
+  /// As `observeChatsWithoutDevice`.
+  public let missing: [String: ChatWithoutDevice]
+  /// The DID this device speaks as in each active chat where it has one of its own.
+  public let ownDids: [String: String]
+  /// As `mainLevel()`.
+  public let mainLevel: Int?
+}
+
 /// The device tables (`device_lists`, `devices`, `spares_in`, `spares_out`, `own_devices`): what a
 /// device knows of the devices of each root, its own account's included.
 public struct DeviceStore: Sendable {
@@ -388,6 +398,28 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// The facts a call is offered by, the current ones first, then after any change. Empty on the
+  /// main device.
+  public func observeCallChats() -> AsyncThrowingStream<CallChats, any Error> {
+    database.observe { db in
+      guard try Self.isLinkedDevice(db) else {
+        return CallChats(missing: [:], ownDids: [:], mainLevel: nil)
+      }
+      let chats = try ConversationRecord.fetchAll(
+        db, sql: "SELECT * FROM conversations WHERE status = ?",
+        arguments: [ConversationStatus.active.rawValue])
+      var missing: [String: ChatWithoutDevice] = [:]
+      var ownDids: [String: String] = [:]
+      for chat in chats {
+        missing[chat.id] = try Self.withoutDevice(chat, db)
+        if let root = try Self.ourRoot(of: chat, db) {
+          ownDids[chat.id] = try Self.ownDid(under: root, db)
+        }
+      }
+      return CallChats(missing: missing, ownDids: ownDids, mainLevel: try Self.mainLevel(db))
+    }
+  }
+
   /// What `observeChatWithoutDevice` answers for `conversation` now.
   public func chatWithoutDevice(conversation: String) async throws -> ChatWithoutDevice? {
     try await database.read { db in try Self.withoutDevice(conversation: conversation, db) }
@@ -433,13 +465,11 @@ public struct DeviceStore: Sendable {
     case held
   }
 
-  /// What a chat somebody writes to still lacks on this device; nil when it works.
-  private static func standing(of chat: ConversationRecord, _ db: Database) throws -> Missing? {
-    guard chat.status == ConversationStatus.active.rawValue else { return nil }
-    let root: String?
+  /// Our root in `chat`; nil where nobody is written to.
+  private static func ourRoot(of chat: ConversationRecord, _ db: Database) throws -> String? {
     switch chat.type {
     case ConversationType.group.rawValue:
-      root = try String.fetchOne(
+      return try String.fetchOne(
         db,
         sql: """
           SELECT group_did FROM group_members WHERE group_id = ? AND is_self = 1 \
@@ -449,22 +479,30 @@ public struct DeviceStore: Sendable {
     case ConversationType.direct.rawValue:
       let participants = ConversationMapper.toDomainModel(chat).participants
       // The note to self has no other side and no mailbox
-      root =
-        participants.contains { !$0.isCurrentUser }
+      return participants.contains { !$0.isCurrentUser }
         ? participants.first(where: \.isCurrentUser)?.userId : nil
     default:
-      root = nil
+      return nil
     }
-    guard let root else { return nil }
-    guard
-      let own = try String.fetchOne(
-        db,
-        sql: """
-          SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
-          AND retired_at IS NULL
-          """,
-        arguments: [root])
-    else { return .did }
+  }
+
+  /// The DID this device uses under `root`.
+  private static func ownDid(under root: String, _ db: Database) throws -> String? {
+    try String.fetchOne(
+      db,
+      sql: """
+        SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
+        AND retired_at IS NULL
+        """,
+      arguments: [root])
+  }
+
+  /// What a chat somebody writes to still lacks on this device; nil when it works.
+  private static func standing(of chat: ConversationRecord, _ db: Database) throws -> Missing? {
+    guard chat.status == ConversationStatus.active.rawValue,
+      let root = try ourRoot(of: chat, db)
+    else { return nil }
+    guard let own = try ownDid(under: root, db) else { return .did }
     let list = try DeviceListRecord.fetchOne(
       db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
@@ -655,6 +693,67 @@ public struct DeviceStore: Sendable {
         try db.execute(
           sql: "INSERT OR IGNORE INTO ring_given (device_id, callee) VALUES (?, ?)",
           arguments: [deviceId, callee])
+      }
+    }
+  }
+
+  // MARK: - Ring tokens given again
+
+  private static let ringsAgainPrefix = "rings-again:"
+
+  /// Whether the linked device `deviceId` was given its ring tokens once more, on being heard to
+  /// run an app that keeps them.
+  public func gaveRingsAgain(deviceId: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT 1 FROM sync_revs WHERE key = ?",
+        arguments: [Self.ringsAgainPrefix + deviceId]) ?? false
+    }
+  }
+
+  public func noteRingsAgain(deviceId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: [Self.ringsAgainPrefix + deviceId])
+    }
+  }
+
+  /// The linked devices `gaveRingsAgain` holds for.
+  public func devicesGivenRingsAgain() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT substr(key, length(:prefix) + 1) FROM sync_revs \
+          WHERE substr(key, 1, length(:prefix)) = :prefix
+          """,
+        arguments: ["prefix": Self.ringsAgainPrefix])
+    }
+  }
+
+  /// Drops every such mark, so that each device is given its tokens again when next heard.
+  public func forgetRingsAgain() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
+        arguments: ["prefix": Self.ringsAgainPrefix])
+    }
+  }
+
+  /// Forgets that the tokens of `callees`, of every callee when nil, were given to `deviceIds`.
+  public func forgetRingGiven(deviceIds: [String], callees: [String]? = nil) async throws {
+    try await database.write { db in
+      for deviceId in deviceIds {
+        guard let callees else {
+          try db.execute(sql: "DELETE FROM ring_given WHERE device_id = ?", arguments: [deviceId])
+          continue
+        }
+        for callee in callees {
+          try db.execute(
+            sql: "DELETE FROM ring_given WHERE device_id = ? AND callee = ?",
+            arguments: [deviceId, callee])
+        }
       }
     }
   }
@@ -971,11 +1070,13 @@ public struct DeviceStore: Sendable {
   /// raised. It is what was told when that has the higher rev, else the higher of the two. Unlike
   /// this device's own level it comes down too.
   public func mainLevel() async throws -> Int? {
-    try await database.read { db in
-      let told = try Self.entry(Self.toldKeys, db)
-      let raised = try Self.entry(Self.raisedKeys, db)?.standing(over: told)
-      return [told?.index, raised?.index].compactMap { $0 }.max()
-    }
+    try await database.read { db in try Self.mainLevel(db) }
+  }
+
+  private static func mainLevel(_ db: Database) throws -> Int? {
+    let told = try entry(toldKeys, db)
+    let raised = try entry(raisedKeys, db)?.standing(over: told)
+    return [told?.index, raised?.index].compactMap { $0 }.max()
   }
 
   /// Keeps the level the main device told in a `settings` item of `rev`.
@@ -1189,10 +1290,10 @@ public struct DeviceStore: Sendable {
   public func deleteOwnDevice(id: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?)",
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?)",
         arguments: [
-          Self.replacedPrefix + id, Self.codePrefix + id, Self.relinkOwedPrefix + id,
-          Self.relinkKeptPrefix + id,
+          Self.replacedPrefix + id, Self.codePrefix + id, Self.ringsAgainPrefix + id,
+          Self.relinkOwedPrefix + id, Self.relinkKeptPrefix + id,
         ])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
       // A raise kept for a linked device is nobody's once none is linked
@@ -1225,8 +1326,8 @@ public struct DeviceStore: Sendable {
           "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%'"
       )
       for prefix in [
-        Self.movedRootPrefix, Self.firstWritePrefix, Self.relinkOwedPrefix, Self.relinkKeptPrefix,
-        Self.resignedPrefix, Self.unsettledPrefix,
+        Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix, Self.relinkOwedPrefix,
+        Self.relinkKeptPrefix, Self.resignedPrefix, Self.unsettledPrefix,
       ] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
