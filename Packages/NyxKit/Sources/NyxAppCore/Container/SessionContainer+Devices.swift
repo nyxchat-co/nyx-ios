@@ -93,10 +93,21 @@ extension SessionContainer {
           try await !conversationStore.findAnyConversationCandidates(did).isEmpty
         },
         forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
         rings: ringTokenSync, clock: app.systemClock)
+    }
+  }
+
+  /// The devices linked below Maximum: which the person is asked about, and what is done with a yes.
+  var relinkAtMaximum: RelinkAtMaximum {
+    single {
+      RelinkAtMaximum(
+        store: deviceStore, directory: deviceDirectory, routes: app.mediatorRouteRepository,
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        unlink: { [unowned self] id in await unlinkDeviceUseCase(id) })
     }
   }
 
@@ -408,7 +419,8 @@ extension SessionContainer {
         devices: deviceStore,
         level: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
         takeOver: { [unowned app] in await app.setPrivacyLevel.takeOver($0) },
-        tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() })
+        tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
+        finishRelink: { [unowned app] in await app.setPrivacyLevel.finishRelink() })
     }
   }
 
@@ -432,7 +444,8 @@ extension SessionContainer {
     single {
       ContactSync(
         store: deviceStore, directory: deviceDirectory, source: app.backupArchiveImpl,
-        roots: ownRoots, outbox: syncOutbox)
+        roots: ownRoots, outbox: syncOutbox,
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil })
     }
   }
 

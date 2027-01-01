@@ -173,7 +173,8 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
+      isMailbox: { _ in false })
     let unlink = UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport)
 
@@ -254,7 +255,8 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
+      isMailbox: { _ in false })
     wire.answer(.unconfirmed)
     let outcome = await UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport
@@ -340,7 +342,8 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: NamingListSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
+      isMailbox: { _ in false })
     let keys = DeviceKeys(root: root, did: device, ik: ik, bundles: [])
 
     try await lists.takeKeys(from: tablet, keys)
@@ -352,6 +355,22 @@ struct LinkDevicesTests {
     try await lists.takeKeys(from: tablet, keys)
     let again = try await store.list(root: root)
     #expect(again?.version == list.version, "a named one is not signed again")
+  }
+
+  @Test("a removal that cannot be stored is not said to be refused, and the device stays")
+  func removalNotStored() async throws {
+    _ = await linker().link(code())
+    try await storage.database.write { db in
+      try db.execute(
+        sql: "CREATE TRIGGER keep_device BEFORE DELETE ON own_devices "
+          + "BEGIN SELECT RAISE(ABORT, 'no'); END")
+    }
+
+    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
+      Self.nonce)
+
+    #expect(outcome == .failed)
+    #expect(try await store.ownDevice(id: Self.nonce) != nil)
   }
 
   @Test("removing a device forgets its sessions and no one else's")
@@ -409,7 +428,7 @@ struct LinkDevicesTests {
             spare: SpareBundle(
               otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0))
           : nil
-      }, usedLocally: { _ in false }, forgetDevice: { _ in },
+      }, usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false },
       release: { _, recipient in released.withLock { $0.append(recipient) } })
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
@@ -444,7 +463,7 @@ struct LinkDevicesTests {
       forgetDevice: { gone in
         let retired = try await store.device(gone)?.retiredAt != nil
         forgot.withLock { $0.append(retired) }
-      })
+      }, isMailbox: { _ in false })
 
     try await lists.withdraw(ownDeviceId: device.id)
 
@@ -1390,6 +1409,7 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? { nil }
+  func deviceDidsKept(_ dids: [String]) {}
   func mintBundle(ourDid: String) async -> PeerBundle? { nil }
   func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
   func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult {
@@ -1414,7 +1434,7 @@ func unlinkUseCase(
     usedLocally: { _ in false },
     forgetDevice: { did in
       try await RatchetStore(database: storage.database).deletePairsWith(peerDid: did)
-    })
+    }, isMailbox: { _ in false })
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport)

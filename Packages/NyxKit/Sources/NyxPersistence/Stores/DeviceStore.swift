@@ -811,6 +811,135 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// `devices(ownedBy:)` with the retired rows.
+  public func everyDevice(ownedBy ownDeviceId: String) async throws -> [DeviceRecord] {
+    try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db, sql: "SELECT * FROM devices WHERE owner_device_id = :owner ORDER BY rowid",
+        arguments: ["owner": ownDeviceId])
+    }
+  }
+
+  // MARK: - Devices linked below Maximum
+
+  /// The `sync_revs` key prefixes of what the person answered about a linked device: to unlink it
+  /// (not done yet), or to keep it. Both go with the device.
+  private static let relinkOwedPrefix = "relink-owed:"
+  private static let relinkKeptPrefix = "relink-kept:"
+
+  public func relinkOwed() async throws -> Set<String> {
+    try await marked(Self.relinkOwedPrefix)
+  }
+
+  public func relinkKept() async throws -> Set<String> {
+    try await marked(Self.relinkKeptPrefix)
+  }
+
+  public func oweRelink(_ ids: [String]) async throws {
+    try await mark(ids.map { Self.relinkOwedPrefix + $0 })
+  }
+
+  public func keepRelink(_ ids: [String]) async throws {
+    try await mark(ids.map { Self.relinkKeptPrefix + $0 })
+  }
+
+  /// Forgets the yes to unlink one device.
+  public func settleRelink(id: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.relinkOwedPrefix + id])
+    }
+  }
+
+  /// Drops what was answered about a device that is linked no longer.
+  public func dropRelinkOrphans() async throws {
+    try await database.write { db in
+      for prefix in [Self.relinkOwedPrefix, Self.relinkKeptPrefix] {
+        try db.execute(
+          sql: """
+            DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix \
+            AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM own_devices WHERE main = 0)
+            """,
+          arguments: ["prefix": prefix])
+      }
+    }
+  }
+
+  public func dropRelinkOwed() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
+        arguments: ["prefix": Self.relinkOwedPrefix])
+    }
+  }
+
+  private func mark(_ keys: [String]) async throws {
+    try await database.write { db in
+      for key in keys {
+        try db.execute(
+          sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)", arguments: [key])
+      }
+    }
+  }
+
+  private func marked(_ prefix: String) async throws -> Set<String> {
+    try await database.read { db in
+      try Set(
+        String.fetchAll(
+          db,
+          sql: """
+            SELECT substr(key, length(:prefix) + 1) FROM sync_revs \
+            WHERE substr(key, 1, length(:prefix)) = :prefix
+            """,
+          arguments: ["prefix": prefix]))
+    }
+  }
+
+  // MARK: - The list of a root that moved
+
+  /// The `sync_revs` key prefix of a new root whose move is stored and whose list is not settled.
+  private static let unsettledPrefix = "list-unsettled:"
+
+  public func noteUnsettled(root: String) async throws {
+    try await mark([Self.unsettledPrefix + root])
+  }
+
+  public func unsettledRoots() async throws -> Set<String> {
+    try await marked(Self.unsettledPrefix)
+  }
+
+  public func forgetUnsettled(root: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.unsettledPrefix + root])
+    }
+  }
+
+  // MARK: - A list signed a second time
+
+  /// The `sync_revs` key prefix of a new root whose list of a move was signed again: the contacts
+  /// are owed it, though it may name what was named before.
+  private static let resignedPrefix = "list-resigned:"
+
+  public func noteResigned(root: String) async throws {
+    try await mark([Self.resignedPrefix + root])
+  }
+
+  public func isResigned(root: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)",
+        arguments: [Self.resignedPrefix + root]) ?? false
+    }
+  }
+
+  public func forgetResigned(root: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.resignedPrefix + root])
+    }
+  }
+
   /// Whether the linked device `ownDeviceId` is in the list we signed for our DID in the group
   /// `groupId`.
   public func isListed(_ ownDeviceId: String, inGroup groupId: String) async throws -> Bool {
@@ -1161,8 +1290,11 @@ public struct DeviceStore: Sendable {
   public func deleteOwnDevice(id: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?)",
-        arguments: [Self.replacedPrefix + id, Self.codePrefix + id, Self.ringsAgainPrefix + id])
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?)",
+        arguments: [
+          Self.replacedPrefix + id, Self.codePrefix + id, Self.ringsAgainPrefix + id,
+          Self.relinkOwedPrefix + id, Self.relinkKeptPrefix + id,
+        ])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
       // A raise kept for a linked device is nobody's once none is linked
       try db.execute(
@@ -1193,7 +1325,10 @@ public struct DeviceStore: Sendable {
         sql:
           "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%'"
       )
-      for prefix in [Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix] {
+      for prefix in [
+        Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix, Self.relinkOwedPrefix,
+        Self.relinkKeptPrefix, Self.resignedPrefix, Self.unsettledPrefix,
+      ] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
           arguments: ["prefix": prefix])

@@ -45,6 +45,8 @@ public final class AppShell {
   public let banner: AppBannerViewModel
   /// The offer of Standard, over every screen past the PIN.
   public let standardOffer: StandardOfferViewModel
+  /// The question about devices linked before maximum, over every screen past the PIN.
+  public let relink: RelinkViewModel
   /// The way back from Standard, which the chat list shows.
   public let standardReturn: StandardReturnViewModel
   public let securityWarning: SecurityWarningViewModel
@@ -136,6 +138,17 @@ public final class AppShell {
       switchToStandard: { [unowned container] in await container.switchToStandard() },
       openSettings: { navigationHandler.send(ScreenNavigation.torSettings) },
       report: reportLevel)
+    relink = RelinkViewModel(
+      sessionOpen: { [unowned container] in
+        container.authenticationStateManager.observeIsAuthenticated()
+      },
+      levels: { [unowned container] in container.mediatorRouteRepository.observePrivacyLevel() },
+      changing: { [unowned container] in container.setPrivacyLevel.switching() },
+      unasked: { [unowned container] in try await container.session().relinkAtMaximum.unasked() },
+      keep: { [unowned container] ids in try await container.session().relinkAtMaximum.keep(ids) },
+      unlink: { [unowned container] ids in await container.setPrivacyLevel.unlinkAtMaximum(ids) },
+      pinStepUp: PinStepUp(
+        validatePin: ValidatePinUseCase(securityRepository: container.securityRepository)))
     standardReturn = StandardReturnViewModel(
       observeShown: { [unowned container] in container.observeStandardReturn() },
       drawn: { [unowned container] in container.observeStandardReturn.onDrawn() },

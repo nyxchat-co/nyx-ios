@@ -51,6 +51,7 @@ struct MailboxMigratorTests {
 
   private func migrator(
     on: Bool = true, lists: any RebindLists = NoRebindLists(),
+    movesHeld: @escaping @Sendable () async -> Bool = { false },
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
     mintDevices: @escaping @Sendable () async -> Int = { 0 }, isMain: Bool = true,
@@ -67,6 +68,7 @@ struct MailboxMigratorTests {
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
+      movesHeld: movesHeld,
       linkPair: linkPair ?? .none(), firstWrites: .none(storage),
       devicesPending: devicesPending,
       mintDevice: mintDevice, mintDevices: mintDevices, isMain: { isMain },
@@ -414,6 +416,36 @@ struct MailboxMigratorTests {
     #expect(try await tablet.isSentList(of: rotation.mailboxDid))
     #expect(tablet.owed.last == peer)
     if !whileAwaited { #expect(tablet.released.isEmpty) }
+  }
+
+  @Test("the lists an earlier session left are settled once in each session")
+  func leftListsAreSettled() async {
+    let lists = RecordingRebindLists()
+    let migrator = migrator(on: false, lists: lists)
+    func settled() -> Int {
+      lists.leftSettles.withLock { $0 }
+    }
+
+    await migrator.run()
+    await migrator.run()
+    #expect(settled() == 1)
+
+    await migrator.sessionOpened()
+    await migrator.run()
+    #expect(settled() == 2)
+  }
+
+  @Test("no chat moves while the moves are held")
+  func heldMovesNothing() async {
+    let held = OSAllocatedUnfairLock(initialState: true)
+    let migrator = migrator(movesHeld: { held.withLock { $0 } })
+
+    await migrator.run()
+    #expect(channel.rotations.isEmpty)
+
+    held.withLock { $0 = false }
+    await migrator.run()
+    #expect(channel.rotations.count == 1)
   }
 
   @Test("a linked device moves no chat")
@@ -775,6 +807,7 @@ final class MintingReceiveDids: ReceiveDidFactory {
 final class RecordingRebindLists: RebindLists {
   let listed = OSAllocatedUnfairLock(initialState: [String]())
   let moves = OSAllocatedUnfairLock(initialState: [String]())
+  let leftSettles = OSAllocatedUnfairLock(initialState: 0)
 
   func listFor(old: String, new: String) async throws -> Data? {
     listed.withLock { $0.append("\(old) \(new)") }
@@ -787,6 +820,10 @@ final class RecordingRebindLists: RebindLists {
 
   func settle(new: String) async throws {
     moves.withLock { $0.append("settled \(new)") }
+  }
+
+  func settleLeft() async throws {
+    leftSettles.withLock { $0 += 1 }
   }
 
   func dropped(new: String) async throws {}

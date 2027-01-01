@@ -74,6 +74,16 @@ enum TorSettingsCopy {
       : [.maxAnonOffNote]
   }
 
+  /// What the sheet of a raise says of what was linked below maximum, above everything else; nil
+  /// when nothing was.
+  static func relink(_ need: RelinkNeed) -> String? {
+    if !need.devices.isEmpty {
+      return L10n.string(
+        .maxAnonymityRelinkDevices, need.devices.map(\.name).joined(separator: ", "))
+    }
+    return need.thisDevice ? L10n.string(.maxAnonymityRelinkThis) : nil
+  }
+
   /// The count of the move of the chats, onto mailboxes or back to the main account.
   static func progress(_ move: MailboxMigrationProgress) -> String {
     L10n.string(

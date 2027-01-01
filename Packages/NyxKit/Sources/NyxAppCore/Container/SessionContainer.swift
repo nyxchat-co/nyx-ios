@@ -1197,6 +1197,7 @@ public final class SessionContainer: Sendable {
           (try? await deviceDirectory.peerDevices(peer)) ?? []
         },
         lists: ownDeviceLists,
+        movesHeld: { [unowned self] in await relinkAtMaximum.holdsMoves() },
         linkPair: linkPairQuiet, firstWrites: firstWriteWait,
         devicesPending: { [unowned self] in (try? await deviceMinter.pending()) ?? 0 },
         mintDevice: { [unowned self] in _ = try? await deviceMinter.mintAll(limit: 1) },

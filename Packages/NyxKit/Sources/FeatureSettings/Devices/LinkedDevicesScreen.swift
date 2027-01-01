@@ -38,6 +38,11 @@ public struct LinkedDevicesScreen: View {
       ) {
         if state.isMain {
           if state.scanning { scanner } else { list(state) }
+        } else if state.belowMaximum.thisDevice {
+          Text(L10n.string(.maxAnonymityRelinkThis))
+            .settingsTextStyle(NyxTypography.bodyMedium)
+            .foregroundStyle(supporting)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
       .floatingBottomAction(isVisible: state.isMain && !state.scanning) {
@@ -96,6 +101,16 @@ public struct LinkedDevicesScreen: View {
     }
   }
 
+  /// What the list says under a device: that it has not answered, that it was linked below
+  /// maximum, or its platform.
+  static func supportingText(_ row: LinkedDeviceRow, belowMaximum: RelinkNeed) -> String {
+    if row.pending { return L10n.string(.linkedDevicesPending) }
+    if belowMaximum.devices.contains(where: { $0.id == row.id }) {
+      return L10n.string(.maxAnonymityRelinkRow)
+    }
+    return platformName(row.platform)
+  }
+
   private var supporting: Color {
     theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha).color
   }
@@ -125,8 +140,7 @@ public struct LinkedDevicesScreen: View {
             label: Self.name(row),
             onClick: { viewModel.onRemoveClicked(row) },
             onClickLabel: L10n.string(.linkedDevicesRemove),
-            supportingText: row.pending
-              ? L10n.string(.linkedDevicesPending) : Self.platformName(row.platform))
+            supportingText: Self.supportingText(row, belowMaximum: state.belowMaximum))
         }
       }
     }

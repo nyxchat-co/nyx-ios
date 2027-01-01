@@ -25,17 +25,26 @@ struct LinkedTablet {
 
   /// The contacts whose `devices` row left at once, and those owed one.
   var released: [String] { releasedLog.withLock { $0 } }
+  /// The link DIDs of the devices that were written to.
+  var sentTo: [String] { wire.sent.map(\.to) }
   var owed: [String] { owedLog.withLock { $0 } }
 
-  static func link(to db: TestDatabase) async throws -> LinkedTablet {
+  static func link(
+    to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
+  ) async throws -> LinkedTablet {
     let device = OwnDeviceRecord(
       id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: "l-ours",
       linkPeerDid: "l-peer")
     try await db.deviceStore.putOwnDevice(device)
-    return LinkedTablet(db: db, device: device)
+    return LinkedTablet(db: db, device: device, mailboxes: mailboxes, beforeOwing: beforeOwing)
   }
 
-  init(db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false) {
+  init(
+    db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false,
+    mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
+  ) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
     let wire = ScriptedControlWire()
@@ -54,8 +63,12 @@ struct LinkedTablet {
       derive: { _, _ in Data(count: 32) })
     lists = OwnDeviceLists(
       store: db.deviceStore, roots: roots, signer: NamingListSigner(), outbox: outbox,
-      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
+      oweList: { _, recipient, _ in
+        try beforeOwing()
+        owed.withLock { $0.append(recipient) }
+      },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
+      isMailbox: mailboxes,
       release: { _, recipient in released.withLock { $0.append(recipient) } },
       rings: givesRings ? rings : nil)
   }
