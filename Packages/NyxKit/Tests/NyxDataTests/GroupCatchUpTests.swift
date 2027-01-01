@@ -70,7 +70,7 @@ struct GroupCatchUpTests {
     _ = try await storage.groupMembers.insertMember(
       GroupMemberRecord(
         groupId: Self.group, groupDid: did, displayName: "Name", isSelf: did == Self.ours,
-        addedAt: addedAt, leftAt: leftAt, leftReason: reason, addedByDid: addedBy,
+        addedAt: addedAt, addedByDid: addedBy, leftAt: leftAt, leftReason: reason,
         adminDid: creator))
   }
 
