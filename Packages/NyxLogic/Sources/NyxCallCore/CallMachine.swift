@@ -128,7 +128,10 @@ public struct CallMachine: Sendable {
   /// The calls whose `end` was read before their offer, which is then a missed call. Oldest first.
   private var endedUnread: [String] = []
   /// The calls another device of ours turned down before their offer was read here. Oldest first.
-  private var turnedDownElsewhere: [String] = []
+  private var turnedDownElsewhere: [(callID: String, conversationID: String)] = []
+  /// A word of another device that an Answer given here stands against: it holds once that
+  /// Answer is taken back, and is dropped once the call is answered or over.
+  private var keptWord: (callID: String, conversationID: String)?
   /// The pushes this ring answers for, until it ends or their call is known not to ring. A ring
   /// that holds no offer lasts to the latest deadline among them.
   private var wakes: [Wake] = []
@@ -183,6 +186,7 @@ public struct CallMachine: Sendable {
     case .accept(let media): accept(media, now, &effects)
     case .answerTapped: answerTapped(now, &effects)
     case .answerPending(let callID): answerPending(callID, now, &effects)
+    case .answerTakenBack(let callID): answerTakenBack(callID)
     case .decline: decline(now, &effects)
     case .hangUp: hangUp(now, &effects)
     case .systemEnded: systemEnded(now, &effects)
@@ -222,6 +226,7 @@ public struct CallMachine: Sendable {
       localCandidates(ufrag, candidates, complete, &effects)
     case .turnServersRejected: refreshFailed(&effects)
     }
+    applyKeptWord(now, &effects)
     if state.phase == .ended { ringWaiting(now, &effects) }
     return effects
   }
@@ -382,6 +387,25 @@ public struct CallMachine: Sendable {
     }
   }
 
+  private mutating func answerTakenBack(_ callID: String) {
+    if held?.signal.callId == callID { held?.answered = false }
+    if waitingHeld?.signal.callId == callID { waitingHeld?.answered = false }
+  }
+
+  private mutating func applyKeptWord(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard let word = keptWord else { return }
+    let waits = waitingHeld?.signal.callId == word.callID
+    let runs = state.callID == word.callID
+    if waits ? waitingHeld?.answered == true : runs && (answerOnPin || held?.answered == true) {
+      return
+    }
+    keptWord = nil
+    guard waits || runs && [.ringing, .pendingUnlock, .unlocking].contains(state.phase) else {
+      return
+    }
+    declinedElsewhere(word.callID, word.conversationID, now, &fx)
+  }
+
   /// Answers the call the ring holds, or fetches it first.
   private mutating func answerRing(_ fx: inout [CallEffect]) {
     guard held != nil else { return startFetching(&fx) }
@@ -512,23 +536,32 @@ public struct CallMachine: Sendable {
       keep(kept, now, &fx)
       finishHold(.declined, notify: false, &fx)
     } else if let waiting = waitingHeld, waiting.signal.callId == callID {
-      guard waiting.peer.conversationID == conversationID, !waiting.answered,
-        takeWaiting(&fx) != nil
-      else { return }
-      keep(waiting, now, &fx)
+      guard waiting.peer.conversationID == conversationID else { return }
+      if waiting.answered {
+        keptWord = (callID, conversationID)
+        return
+      }
+      guard takeWaiting(&fx) != nil else { return }
+      if sessionUsable { keep(waiting, now, &fx) }
       seen[callID] = true
       store(.markSeen(callID: callID, ended: true), &fx)
       store(file(waiting, .declined), &fx)
     } else if state.callID == callID {
-      guard state.peer?.conversationID == conversationID, state.direction == .incoming,
-        !answerOnPin, held?.answered != true
-      else { return }
-      if [.ringing, .pendingUnlock, .unlocking].contains(state.phase) {
-        if let held { keep(held, now, &fx) }
+      guard state.peer?.conversationID == conversationID, state.direction == .incoming else {
+        return
+      }
+      let rings = [.ringing, .pendingUnlock, .unlocking].contains(state.phase)
+      if answerOnPin || held?.answered == true {
+        if rings { keptWord = (callID, conversationID) }
+        return
+      }
+      if rings {
+        // A lock drops what was kept for a call back, and this is not kept past it
+        if let held, sessionUsable { keep(held, now, &fx) }
         end(.declined, reason: nil, send: nil, now, &fx)
       }
     } else if seen[callID] == nil {
-      turnedDownElsewhere.append(callID)
+      turnedDownElsewhere.append((callID, conversationID))
       if turnedDownElsewhere.count > Self.endedUnreadCapacity { turnedDownElsewhere.removeFirst() }
     }
     fx.append(.withdrawMissed(callID: callID))
@@ -645,6 +678,7 @@ public struct CallMachine: Sendable {
     ringFacts = []
     endedUnread = []
     turnedDownElsewhere = []
+    keptWord = nil
     filedOffers = []
     endBehindAnswer = nil
     deferredStore = []
@@ -760,6 +794,8 @@ public struct CallMachine: Sendable {
     state.isNamed = false
     if state.phase == .fetching { return fetchLocked(now, &fx) }
     answerOnPin = false
+    held?.answered = false
+    waitingHeld?.answered = false
     if state.phase == .ringing { state.phase = .pendingUnlock }
   }
 
@@ -1033,16 +1069,23 @@ public struct CallMachine: Sendable {
     // calling back may still be ringing, though we declined or missed them: that is glare
     let callingBack =
       [.preparing, .offered].contains(state.phase) && peer.peerDid == state.peer?.peerDid
-    // Turned down on another device before it was read here: filed so, unless the person has
-    // answered its ring here or is calling its caller back
-    if turnedDownElsewhere.contains(callID), !callingBack, !(answerOnPin && isAnswer(for: ringID)) {
-      turnedDownElsewhere.removeAll { $0 == callID }
-      seen[callID] = true
-      store(.markSeen(callID: callID, ended: true), &fx)
-      store(file(heldOffer, .declined), &fx)
-      if !endedFirst { keep(heldOffer, now, &fx) }
-      closeWake(ringID, now, &fx, as: .declined)
-      return
+    // Turned down on another device before it was read here: filed so, unless the person is
+    // calling its caller back. Where they have answered its ring here, the word waits on that
+    let isNamedBy = { (word: (callID: String, conversationID: String)) in
+      word.callID == callID && word.conversationID == peer.conversationID
+    }
+    if !callingBack, let index = turnedDownElsewhere.firstIndex(where: isNamedBy) {
+      let word = turnedDownElsewhere.remove(at: index)
+      if answerOnPin, isAnswer(for: ringID) {
+        keptWord = word
+      } else {
+        seen[callID] = true
+        store(.markSeen(callID: callID, ended: true), &fx)
+        store(file(heldOffer, .declined), &fx)
+        if !endedFirst { keep(heldOffer, now, &fx) }
+        closeWake(ringID, now, &fx, as: .declined)
+        return
+      }
     }
     if let gone, let outcome = gone.outcome,
       !callingBack || gone.cancelled || endedFirst || inGroupCall || ageMs >= answerableMs

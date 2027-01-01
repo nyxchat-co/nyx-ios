@@ -151,7 +151,7 @@ struct GroupRingsHandledElsewhereTests {
     let rings = rings(record)
     await rings.started(Self.start())
 
-    await rings.handledElsewhere(Self.callId, how)
+    await rings.handledElsewhere(Self.callId, groupId: "g1", how)
 
     #expect(await rings.currentOffer == nil)
     #expect(
@@ -167,7 +167,7 @@ struct GroupRingsHandledElsewhereTests {
     let rings = rings(record)
     await rings.joined(Self.callId)
 
-    await rings.handledElsewhere(Self.callId, .declined)
+    await rings.handledElsewhere(Self.callId, groupId: "g1", .declined)
 
     #expect(await eventually { !record.all.isEmpty })
     try? await Task.sleep(for: .milliseconds(50))
@@ -179,7 +179,7 @@ struct GroupRingsHandledElsewhereTests {
     let record = Record()
     let rings = rings(record)
 
-    await rings.handledElsewhere(Self.callId, .declined)
+    await rings.handledElsewhere(Self.callId, groupId: "g1", .declined)
     await rings.started(Self.start())
     // A start that would only have notified, one too old to ring
     await rings.started(
@@ -196,7 +196,7 @@ struct GroupRingsHandledElsewhereTests {
     let record = Record()
     let rings = rings(record, generic: .init(uuid: Self.uuid, answered: false))
 
-    await rings.handledElsewhere(Self.callId, .joined)
+    await rings.handledElsewhere(Self.callId, groupId: "g1", .joined)
     await rings.received(delivery)
 
     #expect(record.all == ["withdraw call-1"])
@@ -208,7 +208,7 @@ struct GroupRingsHandledElsewhereTests {
       let record = Record()
       let rings = rings(
         record, generic: .init(uuid: Self.uuid, answered: answered),
-        onWait: { await $0.handledElsewhere(Self.callId, .declined) })
+        onWait: { await $0.handledElsewhere(Self.callId, groupId: "g1", .declined) })
 
       await rings.received(delivery)
 
@@ -225,7 +225,7 @@ struct GroupRingsHandledElsewhereTests {
     await rings.appLocked()
     #expect(record.all.contains("missed call-1"))
 
-    await rings.handledElsewhere(Self.callId, .declined)
+    await rings.handledElsewhere(Self.callId, groupId: "g1", .declined)
 
     #expect(record.all.contains("withdraw call-1"))
   }
@@ -247,5 +247,34 @@ struct GroupRingsHandledElsewhereTests {
 
     open.finish()
     #expect(await eventually { holds.withLock { $0 } == 0 })
+  }
+
+  @Test("a word that names another group leaves a known call's ring alone")
+  func anotherGroupsWord() async {
+    let record = Record()
+    let rings = rings(record)
+    await rings.started(Self.start())
+
+    await rings.handledElsewhere(Self.callId, groupId: "g2", .declined)
+
+    #expect(await rings.currentOffer?.callId == Self.callId)
+    #expect(record.all.isEmpty)
+    await rings.forget()
+  }
+
+  @Test(
+    "a word kept before its start holds for the group it named alone", arguments: ["g1", "g2"])
+  func wordBeforeTheStart(named: String) async {
+    let record = Record()
+    let rings = GroupRings(
+      ports: .fake(show: { _, _ in }, notify: { record.add("notify \($0)") }))
+    await rings.handledElsewhere(Self.callId, groupId: named, .declined)
+
+    await rings.started(Self.start())
+
+    let isOfIt = named == "g1"
+    #expect(await rings.currentOffer?.callId == (isOfIt ? nil : Self.callId))
+    #expect(record.all.isEmpty)
+    await rings.forget()
   }
 }

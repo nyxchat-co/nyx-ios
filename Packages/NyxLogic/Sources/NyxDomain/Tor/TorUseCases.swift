@@ -226,6 +226,9 @@ public final class SetPrivacyLevelUseCase: Sendable {
     return stream
   }
 
+  /// `switching` as it stands now.
+  public var isSwitching: Bool { busy.withLock { $0.count > 0 } }
+
   /// A change the person asked for.
   public func callAsFunction(_ target: PrivacyLevel) async -> PrivacyLevelResult {
     await inTurn(target, ifAt: nil, leaving: nil) ?? .notChanged
