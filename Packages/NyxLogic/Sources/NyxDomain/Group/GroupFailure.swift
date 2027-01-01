@@ -55,6 +55,12 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
   case deviceClocksDiffer
   /// This is a linked device and the main device did it, so there is no result to hand back.
   case doneOnMainDevice
+  /// This is a linked device of the account that administers the group: only the main device hands
+  /// it on, so only it leaves.
+  case adminOnMainDevice
+  /// The member named to take over cannot: they left, never said that they know us as the admin, or
+  /// we are not it.
+  case successorUnavailable
   /// Navia could not pack the invite; `errorType` is the Navia error's type, never its text.
   case invitePackFailed(errorType: String)
   /// Navia could not pack the accept; `errorType` is the Navia error's type, never its text.
@@ -87,6 +93,8 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .inviteOnMainDevice: "InviteOnMainDevice"
     case .deviceClocksDiffer: "DeviceClocksDiffer"
     case .doneOnMainDevice: "DoneOnMainDevice"
+    case .adminOnMainDevice: "AdminOnMainDevice"
+    case .successorUnavailable: "SuccessorUnavailable"
     case .invitePackFailed: "InvitePackFailed"
     case .acceptPackFailed: "AcceptPackFailed"
     case .unexpectedResult: "UnexpectedResult"
@@ -118,6 +126,8 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .inviteOnMainDevice: "Only the main device invites at this level"
     case .deviceClocksDiffer: "The clocks of the two devices differ"
     case .doneOnMainDevice: "Done on the main device"
+    case .adminOnMainDevice: "Only the main device leaves a group it administers"
+    case .successorUnavailable: "The member cannot take the group over"
     case .invitePackFailed(let errorType): "Failed to send invite: \(errorType)"
     case .acceptPackFailed(let errorType): "Failed to send accept: \(errorType)"
     case .unexpectedResult: "Unexpected result"

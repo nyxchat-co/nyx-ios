@@ -60,7 +60,10 @@ public struct RatchetSealer: RatchetPacking {
     let plaintext = RatchetWire.innerBytes(
       id: message.id, type: message.type, body: message.body,
       createdTime: clock.currentTimeMillis, sentAt: message.sentAt,
-      dl: try await devices().listTag(forPeer: to))
+      dl: try await devices().listTag(forPeer: to),
+      // The admin of a group learns which members can take it over from this mark, which nobody
+      // else is sent
+      adm: try await ratchet.recordsAsAdmin(ourDid: from, peerDid: to))
     let ct: Data
     do {
       ct = try await ratchet.encryptUnlessHeld(ourDid: from, peerDid: to, plaintext: plaintext)

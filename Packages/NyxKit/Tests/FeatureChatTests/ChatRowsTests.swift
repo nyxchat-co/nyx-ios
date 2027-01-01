@@ -303,7 +303,7 @@ struct ChatRowsTests {
   }
 
   @Test(
-    "a member line is a system row, ours only when we removed the member, and a code we do not know is not drawn"
+    "a member line is a system row, ours when we removed the member or are the new admin, and a code we do not know is not drawn"
   )
   func memberLineDecoded() {
     let rows = buildChatRows(
@@ -323,17 +323,27 @@ struct ChatRowsTests {
         Self.message(
           id: "unknown", senderId: "", timestamp: Self.daysAgo3 + 3, type: .system,
           content: #"{"k":"member","ev":"promoted","did":"did:key:zAlice"}"#),
+        Self.message(
+          id: "weAreAdmin", senderId: "", timestamp: Self.daysAgo3 + 4, type: .system,
+          content: SystemLineCodec.memberContent(
+            event: .admin, memberDid: Self.ownDid, byDid: nil)),
+        Self.message(
+          id: "theyAreAdmin", senderId: "", timestamp: Self.daysAgo3 + 5, type: .system,
+          content: SystemLineCodec.memberContent(
+            event: .admin, memberDid: Self.aliceDid, byDid: nil)),
       ],
       currentUserDid: Self.ownDid)
 
     let systems = rows.compactMap { row -> ChatRow.SystemRow? in
       if case .system(let system) = row { system } else { nil }
     }
-    #expect(Set(systems.map(\.id)) == ["joined", "byMe", "byThem"])
+    #expect(Set(systems.map(\.id)) == ["joined", "byMe", "byThem", "weAreAdmin", "theyAreAdmin"])
     func byOwn(_ id: String) -> Bool? { systems.first { $0.id == id }?.byOwn }
     #expect(byOwn("joined") == false)
     #expect(byOwn("byMe") == true)
     #expect(byOwn("byThem") == false)
+    #expect(byOwn("weAreAdmin") == true)
+    #expect(byOwn("theyAreAdmin") == false)
   }
 
   @Test("a system message holding a code this build does not know is left out")

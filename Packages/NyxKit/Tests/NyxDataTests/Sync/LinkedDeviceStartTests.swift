@@ -174,6 +174,7 @@ struct LinkedDeviceStartTests {
       messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
+      settleAdmin: { _ in },
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
       now: { time.withLock { $0 } }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
 

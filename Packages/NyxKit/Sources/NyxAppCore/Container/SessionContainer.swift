@@ -112,7 +112,8 @@ public final class SessionContainer: Sendable {
     single {
       GroupCatchUp(
         members: groupMemberStore, rosterOutbox: groupRosterOutboxStore,
-        removeOutbox: GroupRemoveOutboxStore(database: database), messages: messageStore,
+        removeOutbox: GroupRemoveOutboxStore(database: database),
+        leaveOutbox: GroupLeaveOutboxStore(database: database), messages: messageStore,
         preferences: app.autoDownloadPreferences, history: app.restoredHistory,
         clock: app.systemClock)
     }
@@ -391,8 +392,10 @@ public final class SessionContainer: Sendable {
             }
           },
           leaveGroup: { [unowned self] groupId, erase, heard in
-            try await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase, heard: heard)
-              .retryUnlessRefused()
+            try await groupRepository.leaveGroup(
+              groupId: groupId, eraseMine: erase, heard: heard, successor: nil
+            )
+            .retryUnlessRefused()
           },
           removeMember: { [unowned self] groupId, memberDid, heard in
             try await groupRepository.removeMember(
@@ -1048,7 +1051,10 @@ public final class SessionContainer: Sendable {
         chatMoves: { [unowned self] in mailboxMigrator },
         readvertise: { [unowned self] did in app.mediatorAuthAdvertiser.advertiseLater(did) },
         backupOutdated: { [unowned self] in app.markBackupOutdated() },
-        rosterLock: rosterLock)
+        rosterLock: rosterLock,
+        settleAdmin: { [unowned self] groupId in
+          await groupRepository.settleAdmin(groupId: groupId)
+        })
     }
   }
   /// The times the mailbox waits keep, in the preferences.
@@ -1167,6 +1173,9 @@ public final class SessionContainer: Sendable {
         groupMemberStore: groupMemberStore, messageStore: messageStore,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: database),
         transaction: transaction, rosterLock: rosterLock,
+        settleAdmin: { [unowned self] groupId in
+          await groupRepository.settleAdmin(groupId: groupId)
+        },
         serviceEndpoint: { [unowned self] in app.mediatorOrigin.origin },
         mediatorDID: app.mediatorDID)
       ratchetService.setArrivalHandler { ours, peer in

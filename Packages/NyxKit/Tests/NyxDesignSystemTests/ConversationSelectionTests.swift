@@ -284,6 +284,66 @@ struct ConversationSelectionTests {
     #expect(selection.state == ConversationSelectionState())
   }
 
+  @Test("deleting the chat of a group we administer asks who takes over, and passes the one picked")
+  func deleteAsksWhoTakesOver() async {
+    let choice = SuccessorChoice(
+      candidates: [
+        SuccessorCandidate(groupDid: "did:a", name: "Ana"),
+        SuccessorCandidate(groupDid: "did:b", name: "Bo"),
+      ], chosen: "did:a", someNotListed: false)
+    rig.askSuccessor.stub(answer: { _ in choice })
+    let selection = rig.selection()
+    selection.selectAll([row("g", type: .group)])
+
+    selection.onAction(.delete)
+    await selection.idle()
+    #expect(selection.state.successors == choice)
+    #expect(!selection.state.passesAdminOn)
+
+    selection.onSuccessorChosen("did:b")
+    selection.onConfirm()
+    await selection.idle()
+
+    #expect(rig.askSuccessor.calls == ["g"])
+    #expect(rig.deleteConversation.calls.map(\.successor) == ["did:b"])
+    #expect(selection.state.successors == nil)
+  }
+
+  @Test("among several chats nobody is asked, and the dialog says what becomes of the group")
+  func deleteOfSeveralSaysSo() async {
+    let choice = SuccessorChoice(candidates: [], chosen: nil, someNotListed: true)
+    rig.askSuccessor.stub(answer: { _ in choice })
+    let selection = rig.selection()
+    selection.selectAll([
+      row("a"), row("g", type: .group), row("left", type: .group, status: .closed),
+    ])
+
+    selection.onAction(.delete)
+    await selection.idle()
+
+    #expect(rig.askSuccessor.calls == ["g"])
+    #expect(selection.state.passesAdminOn)
+    #expect(selection.state.successors == nil)
+    selection.onDismissConfirm()
+    #expect(!selection.state.passesAdminOn)
+  }
+
+  @Test("a group only the main device leaves says so once, and is not counted as failed")
+  func deleteOnLinkedAdmin() async {
+    rig.deleteConversation.stub(answer: { params in
+      params.conversationId == "g" ? .adminOnMainDevice : .success
+    })
+    let selection = rig.selection()
+    selection.selectAll([row("g", type: .group), row("a")])
+
+    selection.onAction(.delete)
+    selection.onConfirm()
+    await selection.idle()
+
+    #expect(rig.errorHandler.errors.map(\.kind) == [.actionFailed])
+    #expect(rig.deleteConversation.calls.map(\.conversationId) == ["g", "a"])
+  }
+
   @Test("a dismissed confirmation runs nothing and keeps the selection")
   func dismissedConfirmation() async {
     let selection = rig.selection()

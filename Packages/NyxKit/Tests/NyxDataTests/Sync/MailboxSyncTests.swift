@@ -199,13 +199,13 @@ struct MailboxSyncTests {
     try await pairWith(main: false)
     let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
 
-    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
     #expect(wire.sent.map(\.from) == ["did:mb:ours1"])
     try await outbox.groupLeft(groupId: "c1", erase: true, heard: nil)
     #expect(try await store.pending(deviceId: "d1").isEmpty)
 
     wire.answer(.held)
-    await outbox.leaving(groupId: "c1", erase: false, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: false, heard: nil, successor: nil)
     #expect(try await store.pending(deviceId: "d1").count == 1)
     try await outbox.groupLeft(groupId: "c1", erase: false, heard: nil)
     #expect(try await store.pending(deviceId: "d1").count == 1)
@@ -411,19 +411,38 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["read"])
   }
 
+  @Test(
+    "the member picked to take over stays with the queued leave, for a retry, and is never sent")
+  func queuedLeaveKeepsThePick() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+    wire.answer(.held)
+    await outbox.leaving(groupId: "c1", erase: false, heard: nil, successor: "did:peer:heir")
+
+    #expect(
+      try await outbox.queuedLeaves() == [
+        QueuedLeave(groupId: "c1", erase: false, at: 10_000, successor: "did:peer:heir")
+      ])
+    #expect(!wire.sent.isEmpty)
+    #expect(
+      wire.sent.allSatisfy {
+        !$0.envelope.contains("kept_successor") && !$0.envelope.contains("did:peer:heir")
+      })
+  }
+
   @Test("a leave that was cut off is known by its queued item, and leaving again sends one")
   func queuedLeave() async throws {
     try await pairWith(main: false)
     let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
     wire.answer(.held)
-    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
 
     #expect(
       try await outbox.queuedLeaves() == [QueuedLeave(groupId: "c1", erase: true, at: 10_000)])
 
     wire.answer(.acked)
     let before = wire.sent.count
-    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
     #expect(wire.sent.count == before + 1)
     #expect(try await outbox.queuedLeaves().isEmpty)
   }
@@ -433,7 +452,7 @@ struct MailboxSyncTests {
     try await pairWith(main: false)
     let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
     wire.answer(.held)
-    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
     try await outbox.groupLeft(groupId: "c1", erase: true, heard: nil)
 
     // The group is gone, and nothing but the queued item names its mailboxes
@@ -465,7 +484,9 @@ struct MailboxSyncTests {
     }
     try await sending.wait()
 
-    let leaving = Task { await outbox.leaving(groupId: "c1", erase: true, heard: nil) }
+    let leaving = Task {
+      await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
+    }
     try await Task.sleep(for: .milliseconds(50))
     #expect(wire.sent.count == 1, "one pass at a time")
     release.open()
@@ -481,7 +502,7 @@ struct MailboxSyncTests {
     try await pairWith(main: false)
     let outbox = outbox(LinkPairSyncRoutes())
 
-    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil, successor: nil)
 
     #expect(wire.sent.isEmpty)
     #expect(try await store.pending(deviceId: "d1").isEmpty)

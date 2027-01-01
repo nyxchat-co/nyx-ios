@@ -112,6 +112,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private let groupLeaveOutboxStore: GroupLeaveOutboxStore
   private let transaction: any DatabaseTransactionRunner
   private let rosterLock: AsyncLock
+  /// Looks again for a group's admin: a leave may have named the DID we have just moved to.
+  private let settleAdmin: @Sendable (_ groupId: String) async -> Void
   /// `via` is the mailbox the marks move onto, or nil for the main socket.
   private let moveMarks: @Sendable (_ peer: String, _ oldOwn: String, _ via: String?) async -> Void
   private let openDid: @Sendable (String) async -> Bool
@@ -200,6 +202,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     groupMemberStore: GroupMemberStore, messageStore: MessageStore,
     groupLeaveOutboxStore: GroupLeaveOutboxStore, transaction: any DatabaseTransactionRunner,
     rosterLock: AsyncLock = AsyncLock(),
+    settleAdmin: @escaping @Sendable (String) async -> Void,
     serviceEndpoint: @escaping @Sendable () -> String?, mediatorDID: String,
     now: @escaping @Sendable () -> Int64 = { SystemClock().currentTimeMillis },
     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -222,6 +225,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     self.groupLeaveOutboxStore = groupLeaveOutboxStore
     self.transaction = transaction
     self.rosterLock = rosterLock
+    self.settleAdmin = settleAdmin
     self.moveMarks = moveMarks
     self.openDid = openDid
     self.fundDid = fundDid
@@ -1272,6 +1276,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           try await confirm(move, closeOldAt: now() + delay)
         }
       }
+      // Outside the lock, which it takes itself
+      await settleAdmin(group.id)
       await settleLists(move.new)
     } catch {
       log.warning("A moved group was not recorded yet: \(errorTypeName(error))")

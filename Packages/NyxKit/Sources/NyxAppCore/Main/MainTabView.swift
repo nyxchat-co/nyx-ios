@@ -189,13 +189,8 @@ struct MainTabView: View {
     }
   }
 
-  /// New group needs a subscription while the mediator enforces payment.
   private func createGroup() {
-    Task {
-      await PaywallGate(subscription: shell.container.subscription).pass(
-        proceed: { shell.globalModalManager.showCreateGroupModal() },
-        paywall: { shell.container.openPaywall(.group) })
-    }
+    shell.createGroup()
   }
 
   @ViewBuilder private var tab: some View {

@@ -1,8 +1,12 @@
 import Foundation
 import GRDB
 import NyxDomain
+import NyxFoundation
+import NyxLogicTestSupport
+import NyxPersistence
 import NyxProtocol
 import NyxSecurity
+import NyxTestSupport
 import Testing
 
 @testable import NyxData
@@ -25,6 +29,98 @@ struct StoreRatchetPeerDirectoryTests {
       groupInviteStore: GroupInviteStore(database: storage.database),
       messageStore: MessageStore(database: storage.database), contactStore: storage.contacts,
       deviceStore: storage.deviceStore, history: history, devices: storage.devices)
+  }
+
+  /// Our row of a group Bob handed to us, which we joined through Carol, and `creator`'s group,
+  /// which we made; Dave was removed from both.
+  private func givenGroups() async throws {
+    let groups = [
+      ("handed", "did:key:zOurs", Optional("did:key:zCarol")),
+      ("creator", "did:key:zOursToo", nil),
+    ]
+    for (group, ours, addedBy) in groups {
+      for record in [
+        GroupMemberRecord(
+          groupId: group, groupDid: ours, displayName: "Me", isSelf: true, addedAt: 1,
+          addedByDid: addedBy, adminDid: ours),
+        GroupMemberRecord(
+          groupId: group, groupDid: "did:key:z\(group)Bob", displayName: "Bob", addedAt: 2),
+        GroupMemberRecord(
+          groupId: group, groupDid: "did:key:z\(group)Dave", displayName: "Dave", addedAt: 2,
+          leftAt: 3, leftReason: "REMOVED"),
+      ] {
+        _ = try await storage.groupMembers.insertMember(record)
+      }
+    }
+  }
+
+  private var removals: GroupRemoveOutboxStore {
+    GroupRemoveOutboxStore(database: storage.database)
+  }
+
+  private var catchingUp: StoreRatchetPeerDirectory {
+    let history = FixedRestoredHistory(nil)
+    return StoreRatchetPeerDirectory(
+      conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      messageStore: MessageStore(database: storage.database), contactStore: storage.contacts,
+      deviceStore: storage.deviceStore, history: history, devices: storage.devices,
+      groupCatchUp: GroupCatchUp(
+        members: storage.groupMembers,
+        rosterOutbox: GroupRosterOutboxStore(database: storage.database),
+        removeOutbox: removals,
+        leaveOutbox: GroupLeaveOutboxStore(database: storage.database),
+        messages: MessageStore(database: storage.database),
+        preferences: InMemoryAutoDownloadPreferences(), history: history,
+        clock: ManualClock(wallMillis: 1_800_000_000_000), draw: { 0 }))
+  }
+
+  @Test("a frame says adm only to the member our row records as the group's admin")
+  func recordsAsAdmin() async throws {
+    try await givenGroups()
+    _ = try await storage.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "joined", groupDid: "did:key:zJoinedOurs", displayName: "Me", isSelf: true,
+        addedAt: 1, addedByDid: "did:key:zAdmin", adminDid: "did:key:zAdmin"))
+    let directory = catchingUp
+
+    #expect(
+      try await directory.recordsAsAdmin(
+        ourDid: "did:key:zJoinedOurs", peerDid: "did:key:zAdmin"))
+    #expect(
+      try await !directory.recordsAsAdmin(
+        ourDid: "did:key:zJoinedOurs", peerDid: "did:key:zMember"))
+    #expect(try await !directory.recordsAsAdmin(ourDid: "did:key:zOurs", peerDid: "did:key:zAdmin"))
+  }
+
+  @Test(
+    "a member's first mark is kept where we are the admin, and in a group handed to us brings the earlier removals once"
+  )
+  func namesUsAdmin() async throws {
+    try await givenGroups()
+    let directory = catchingUp
+
+    for _ in 0..<2 {
+      try await directory.namesUsAdmin(
+        ourDid: "did:key:zOurs", peerDid: "did:key:zhandedBob")
+      try await directory.namesUsAdmin(
+        ourDid: "did:key:zOursToo", peerDid: "did:key:zcreatorBob")
+    }
+    // A member who is gone, and a DID that is none of the group's
+    try await directory.namesUsAdmin(ourDid: "did:key:zOurs", peerDid: "did:key:zhandedDave")
+    try await directory.namesUsAdmin(ourDid: "did:key:zOurs", peerDid: "did:key:zcreatorBob")
+
+    for (group, did, marked) in [
+      ("handed", "did:key:zhandedBob", "did:key:zOurs"),
+      ("creator", "did:key:zcreatorBob", "did:key:zOursToo"),
+      ("handed", "did:key:zhandedDave", nil),
+    ] as [(String, String, String?)] {
+      #expect(
+        try await storage.groupMembers.getMember(groupId: group, groupDid: did)?.adminDid == marked)
+    }
+    #expect(
+      try await removals.getAllQueued().map { [$0.groupId, $0.removedDid, $0.recipientDid] }
+        == [["handed", "did:key:zhandedDave", "did:key:zhandedBob"]])
   }
 
   @Test("the have_until is the archive's reach, whatever the newest message is now")

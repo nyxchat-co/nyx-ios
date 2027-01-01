@@ -81,6 +81,8 @@ public struct ChatScreen: View {
   private let messageTextSizeStore: MessageTextSizeStore?
   private let viewerRequests: ViewerChatRequests?
   private let onEvent: @MainActor (ChatEvent) -> Void
+  /// A new group named `name` that starts with the members of the group `sameMembersAs`.
+  private let onNewGroup: @MainActor (_ name: String, _ sameMembersAs: String) -> Void
 
   @Environment(\.inAppNotifier) private var notifier
   /// The link a whistle thread asks about before it opens, while the question is up.
@@ -138,8 +140,10 @@ public struct ChatScreen: View {
     needsSubscription: (@Sendable () async -> Bool)? = nil,
     observeTorForAll: (@Sendable () -> AsyncStream<Bool>)? = nil,
     viewerRequests: ViewerChatRequests? = nil,
+    onNewGroup: @escaping @MainActor (_ name: String, _ sameMembersAs: String) -> Void,
     onEvent: @escaping @MainActor (ChatEvent) -> Void
   ) {
+    self.onNewGroup = onNewGroup
     self.calls = calls
     self.groupCalls = groupCalls
     self.needsSubscription = needsSubscription
@@ -925,19 +929,27 @@ public struct ChatScreen: View {
         onRenameGroup: state.canRenameGroup ? { viewModel.onRenameGroup($0) } : nil,
         groupPicture: state.headerPicture,
         onGroupPicture: state.canRenameGroup ? { viewModel.onGroupPictureChosen($0) } : nil,
-        onRemoveGroupPicture: state.canRenameGroup ? { viewModel.onGroupPictureRemoved() } : nil)
+        onRemoveGroupPicture: state.canRenameGroup ? { viewModel.onGroupPictureRemoved() } : nil,
+        hasNoAdmin: state.groupAdmin.isGone,
+        onNewGroupWithSameMembers: state.groupAdmin.isGone && state.takesActions
+          ? {
+            if let name = viewModel.onNewGroupWithSameMembers() {
+              onNewGroup(name, viewModel.conversationId)
+            }
+          } : nil)
     }
 
     if let member = state.memberPendingRemoval {
       RemoveGroupMemberConfirmationModal(
-        memberName: member.name,
+        memberName: member.name, missesSomeone: state.removalMissesSomeone,
         onConfirm: { viewModel.onRemoveMemberConfirmed() },
         onDismiss: { viewModel.onRemoveMemberDismissed() })
     }
 
     if state.showLeaveGroupConfirmation {
       LeaveGroupConfirmationModal(
-        isCreator: state.isGroupCreator,
+        asAdmin: state.leaveAsAdmin,
+        onSuccessorChosen: { viewModel.onSuccessorChosen($0) },
         onConfirm: { viewModel.onLeaveGroupConfirmed() },
         onDismiss: { viewModel.onLeaveGroupDismissed() })
     }
@@ -1158,6 +1170,9 @@ public struct ChatScreen: View {
         DeleteReach.isOffered(for: $0)
           ? AlsoDeleteChoice.of(count: 1, type: $0.type, name: $0.displayName) : nil
       },
+      // A group not set up here is not left, so nobody takes it over
+      successors: state.chatSetup == nil ? state.leaveAsAdmin?.choice : nil,
+      onSuccessorChosen: { viewModel.onSuccessorChosen($0) },
       onDeleteConfirmed: { viewModel.onDeleteConfirmed(alsoOnOtherSide: $0) },
       onDismiss: { viewModel.onDeleteConfirmationDismissed() })
     if state.showDeleteProgress { DeleteProgressOverlay() }

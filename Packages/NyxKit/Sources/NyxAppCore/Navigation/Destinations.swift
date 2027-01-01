@@ -112,8 +112,11 @@ public enum Destinations {
     "\(chat)/\(conversationId)?messageId=\(messageId)"
   }
 
-  /// The member picker of a group. The group id doubles as the group conversation id.
-  public static func groupMembersRoute(_ groupId: String) -> String { "\(groupMembers)/\(groupId)" }
+  /// The member picker of a group. The group id doubles as the group conversation id. With
+  /// `sameMembersAs`, another group, our contacts among its members are picked already.
+  public static func groupMembersRoute(_ groupId: String, sameMembersAs: String? = nil) -> String {
+    "\(groupMembers)/\(groupId)" + (sameMembersAs.map { "?\(sameMembersArgument)=\($0)" } ?? "")
+  }
 
   /// One organisation of the signed directory, addressed by its directory id.
   public static func orgDetailRoute(_ orgId: String) -> String { "\(orgDetail)/\(orgId)" }
@@ -122,7 +125,9 @@ public enum Destinations {
   public static func startWhistleRoute(_ orgId: String) -> String { "\(startWhistle)/\(orgId)" }
 
   public static let chatRouteWithMessagePattern = "\(chat)/{conversationId}?messageId={messageId}"
-  public static let groupMembersRoutePattern = "\(groupMembers)/{groupId}"
+  public static let sameMembersArgument = "sameMembersAs"
+  public static let groupMembersRoutePattern =
+    "\(groupMembers)/{groupId}?\(sameMembersArgument)={\(sameMembersArgument)}"
   public static let orgDetailRoutePattern = "\(orgDetail)/{orgId}"
   public static let startWhistleRoutePattern = "\(startWhistle)/{orgId}"
   public static let storageChatRoutePattern = "\(storageChat)/{conversationId}"
@@ -207,7 +212,7 @@ public enum AppDestination: Hashable, Sendable {
   case linkJoin
   case linkedDevices
   case shareTarget
-  case groupMembers(groupId: String)
+  case groupMembers(groupId: String, sameMembersAs: String? = nil)
   case orgDirectory
   case orgDetail(orgId: String)
   case startWhistle(orgId: String)
@@ -320,8 +325,9 @@ public enum AppDestination: Hashable, Sendable {
     case (Destinations.chat, 2):
       let messageId = query["messageId"]
       return .chat(conversationId: segments[1], messageId: messageId)
-    case (Destinations.groupMembers, 2) where query.isEmpty:
-      return .groupMembers(groupId: segments[1])
+    case (Destinations.groupMembers, 2):
+      return .groupMembers(
+        groupId: segments[1], sameMembersAs: query[Destinations.sameMembersArgument])
     case (Destinations.orgDetail, 2) where query.isEmpty:
       return .orgDetail(orgId: segments[1])
     case (Destinations.startWhistle, 2) where query.isEmpty:

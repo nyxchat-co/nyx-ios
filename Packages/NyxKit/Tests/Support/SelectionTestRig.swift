@@ -14,6 +14,8 @@ public final class SelectionTestRig {
   >(.success)
   /// The whistle closes, by conversation id.
   public let closeWhistle = StubUseCase<String, AppResult<Void>>(.success(()))
+  /// Who takes over a group we administer; nobody is asked unless a test says so.
+  public let askSuccessor = StubUseCase<String, SuccessorChoice?>(nil)
   public let isHiddenCodeSet = StubNoParamsUseCase(false)
   public let setHiddenCode = StubUseCase<SetHiddenCodeUseCase.Params, Void>(())
   /// Accepts `code` and nothing else.
@@ -45,6 +47,7 @@ public final class SelectionTestRig {
       },
       change: ChangeConversationsUseCase(
         messageRepository: messages, clock: ManualClock(wallMillis: Self.now)),
+      askSuccessor: askSuccessor,
       isHiddenCodeSet: isHiddenCodeSet,
       setHiddenCode: setHiddenCode,
       matchHiddenCode: matchHiddenCode,

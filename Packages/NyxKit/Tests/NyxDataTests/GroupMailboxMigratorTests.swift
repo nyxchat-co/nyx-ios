@@ -28,6 +28,8 @@ struct GroupMailboxMigratorTests {
   let clock = OSAllocatedUnfairLock(initialState: Int64(1_000_000))
   let answered = OSAllocatedUnfairLock(initialState: Set<String>())
   let closed = OSAllocatedUnfairLock(initialState: [String]())
+  /// The groups whose admin the move asked to be looked for again.
+  let settled = OSAllocatedUnfairLock(initialState: [String]())
 
   init() async throws {
     storage = try TestDatabase()
@@ -77,6 +79,7 @@ struct GroupMailboxMigratorTests {
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
+      settleAdmin: { [settled] id in settled.withLock { $0.append(id) } },
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
       now: { clock.withLock { $0 } }, sleep: { _ in }, unit: { 0.5 })
   }
@@ -183,6 +186,17 @@ struct GroupMailboxMigratorTests {
     await migrator().run()
     #expect(closed.withLock { $0 } == [Self.ourDid])
     #expect(try await store.get(did: mailbox)?.oldDid == nil)
+  }
+
+  @Test("a moved group is looked at for its admin again: a leave may have named our new DID")
+  func movedGroupIsSettled() async throws {
+    await migrator().run()
+    #expect(settled.withLock { $0 }.isEmpty)
+    answer(try #require(channel.rotations.first?.mailboxDid), Self.ana, Self.boris)
+
+    await migrator().run()
+
+    #expect(settled.withLock { $0 } == [Self.groupId])
   }
 
   @Test("the group moves as soon as the rebinds are sent, with no wait for a member who is offline")
@@ -299,6 +313,7 @@ struct GroupMailboxMigratorTests {
     await migrator().run()
 
     #expect(try await ourGroupDid() == nil)
+    #expect(settled.withLock { $0 }.isEmpty)
     #expect(try await store.pendingRotations().isEmpty)
     #expect(try await store.get(did: mailbox)?.conversation == nil)
   }

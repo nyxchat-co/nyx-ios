@@ -74,6 +74,7 @@ struct MailboxMigratorTests {
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
+      settleAdmin: { _ in },
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
       now: { clock.withLock { $0 } }, sleep: { _ in }, unit: unit)
   }
@@ -718,6 +719,7 @@ struct MailboxMigratorTests {
         messageStore: storage.messages,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
         transaction: GRDBTransactionRunner(database: storage.database),
+        settleAdmin: { _ in },
         serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
         now: { clock.withLock { $0 } }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
     }

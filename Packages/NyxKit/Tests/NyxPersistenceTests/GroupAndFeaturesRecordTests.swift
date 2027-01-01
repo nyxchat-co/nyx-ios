@@ -5,7 +5,7 @@ import Testing
 
 @testable import NyxPersistence
 
-/// The group and feature records against Room's schema 36 (`room_36.json`) and a real database
+/// The group and feature records against Room's schema 37 (`room_37.json`) and a real database
 /// of the app's schema: each record's properties are the entity's fields and its columns the entity's
 /// columns, in Room's order; every column goes in and comes back out as it was, stored under its
 /// column's type, NULL only in a nullable column; and a record's description names no id, DID or
@@ -84,10 +84,12 @@ struct GroupAndFeaturesRecordTests {
   func groupLeaveOutbox() async throws {
     let row = GroupLeaveOutboxRecord(
       groupId: "group-uuid-1", recipientDid: "did:key:zBob", ourGroupDid: "did:key:zOurs",
-      queuedAt: 1_700_000_000_001, erase: true)
+      queuedAt: 1_700_000_000_001, erase: true, successorDid: "did:key:zCarol")
+    var minimal = row
+    minimal.successorDid = nil
 
     try await checkRecord(
-      row, minimal: row, columns: GroupLeaveOutboxRecord.CodingKeys.allCases.map(\.rawValue),
+      row, minimal: minimal, columns: GroupLeaveOutboxRecord.CodingKeys.allCases.map(\.rawValue),
       describedBy: [])
   }
 
@@ -179,7 +181,7 @@ struct GroupAndFeaturesRecordTests {
 
   // MARK: - Support
 
-  /// One field of a Room entity, as `room_36.json` lists it.
+  /// One field of a Room entity, as `room_37.json` lists it.
   private struct RoomField: Equatable {
     let fieldPath: String
     let columnName: String
@@ -244,11 +246,11 @@ struct GroupAndFeaturesRecordTests {
     }
   }
 
-  /// The fields of `table`'s entity in Room's schema 36, in Room's order, without the columns iOS keeps in a table of its own
+  /// The fields of `table`'s entity in Room's schema 37, in Room's order, without the columns iOS keeps in a table of its own
   /// (`SchemaParityTests.columnsOnlyInRoom`).
   private static func roomFields(of table: String) throws -> [RoomField] {
     let root = try #require(
-      try JSONSerialization.jsonObject(with: Fixtures.data("room_36.json")) as? [String: Any])
+      try JSONSerialization.jsonObject(with: Fixtures.data("room_37.json")) as? [String: Any])
     let database = try #require(root["database"] as? [String: Any])
     let entities = try #require(database["entities"] as? [[String: Any]])
     let entity = try #require(entities.first { $0["tableName"] as? String == table })

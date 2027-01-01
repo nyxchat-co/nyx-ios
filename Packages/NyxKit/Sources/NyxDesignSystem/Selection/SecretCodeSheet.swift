@@ -322,6 +322,9 @@ struct ConversationSelectionDialogs: ViewModifier {
             ? AlsoDeleteChoice.of(
               count: state.count, type: state.soleType, name: state.soleName)
             : nil,
+          successors: state.successors,
+          onSuccessorChosen: selection.onSuccessorChosen,
+          passesAdminOn: state.passesAdminOn,
           onDeleteConfirmed: { selection.onConfirm(alsoOnOtherSide: $0) },
           onDismiss: selection.onDismissConfirm
         )

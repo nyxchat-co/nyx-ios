@@ -424,7 +424,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     try await queueLeave(groupId: groupId, erase: erase, heard: heard)
   }
 
-  public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+  public func leaving(groupId: String, erase: Bool, heard: HeardAction?, successor: String?) async {
     guard await routes.perConversation() else { return }
     do {
       // Read while the group stands: nothing names its mailboxes once it is left
@@ -436,7 +436,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
       // One queued by a leave that was cut off is replaced
       try await dropLeaves(of: groupId)
-      try await queueLeave(groupId: groupId, erase: erase, heard: heard, keeping: kept)
+      try await queueLeave(
+        groupId: groupId, erase: erase, heard: heard, successor: successor, keeping: kept)
       _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
         await flush(.leaving(groupId))
         // A pass that was running took the request over
@@ -448,13 +449,13 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private func queueLeave(
-    groupId: String, erase: Bool, heard: HeardAction?,
+    groupId: String, erase: Bool, heard: HeardAction?, successor: String? = nil,
     keeping routes: [String: (our: String, peer: String)] = [:]
   ) async throws {
     try await queueAction(
       groupId: groupId, type: .groupLeave,
       body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard,
-      keeping: routes)
+      successor: successor, keeping: routes)
   }
 
   /// Drops the leaves of `groupId` that did not go, or `onlyUnrouted` those kept with no mailbox
@@ -473,7 +474,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       else { return nil }
       return QueuedLeave(
         groupId: leave.conversationId, erase: erase,
-        at: leave.inner.optLong("created_time", fallback: 0))
+        at: leave.inner.optLong("created_time", fallback: 0),
+        successor: (try? JSONObject(parsing: leave.row.body))?
+          .optNonEmptyString(Self.keptSuccessor))
     }
   }
 
@@ -513,7 +516,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// `heard` keeps its id and time, by which a device tells an old leave.
   private func queueAction(
     groupId: String, type: DIDCommType, body: JSONObject, heard: HeardAction?,
-    keeping routes: [String: (our: String, peer: String)] = [:]
+    successor: String? = nil, keeping routes: [String: (our: String, peer: String)] = [:]
   ) async throws {
     let targets = try await devices.ownDevices()
     if heard != nil, targets.contains(where: { $0.main }) { return }
@@ -527,6 +530,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         json.put(Self.keptOurDid, route.our)
         json.put(Self.keptPeerDid, route.peer)
       }
+      if let successor { json.put(Self.keptSuccessor, successor) }
       guard let text = json.serialized() else { continue }
       try await store.enqueue(
         deviceId: device.id, kind: item.kind.rawValue, conversationId: groupId, body: text,
@@ -1374,6 +1378,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// no other.
   private static let keptOurDid = "kept_our_did"
   private static let keptPeerDid = "kept_peer_did"
+  /// Who a queued leave's group is handed to.
+  private static let keptSuccessor = "kept_successor"
   /// When a report may go.
   static let keptReportAt = "kept_report_at"
   /// The `sync_revs` key prefix of when the next report may go on a link pair, by our DID.

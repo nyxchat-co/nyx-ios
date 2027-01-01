@@ -684,6 +684,26 @@ public enum AppConstants {
     /// sender, one row each.
     public static let maxPendingRemovalsFromNonMembers = 16
 
+    /// How long a removal waits for its sender to turn out to be the group's admin
+    /// (`docs/protocols/groups.md`, "Handing the group over").
+    public static let pendingRemovalMaxAge: Duration = .seconds(30 * 24 * 60 * 60)
+
+    /// How long the session of an admin who left from a linked device is kept for their own phone to
+    /// be heard.
+    public static let keptSessionMaxAge: Duration = .seconds(30 * 24 * 60 * 60)
+
+    /// How long a linked device of the admin waits before its own leave of a group its main device
+    /// left, so that the main device's, which alone names the next admin, is taken first.
+    public static let linkedAdminLeaveHold: Duration = .seconds(10 * 60)
+
+    /// How close to our clock the mediator's time of a `group-remove` has to be for the removal to
+    /// count as taken as it arrived, so that every member is told we are gone.
+    public static let liveRemovalWindow: Duration = .seconds(10)
+
+    /// The longest the `group-leave` that answers such a removal waits, at a random moment: one that
+    /// left at once would show the mediator that both came from one group.
+    public static let removedAnswerMaxDelay: Duration = .seconds(30)
+
     /// How long a member has to have been silent before what it may have missed is sent again
     /// (`docs/protocols/groups.md`, "A member who was away"): the 30 days the mediator keeps a
     /// frame, less one.

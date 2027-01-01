@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 36,
-    "identityHash": "d2782eb49a538082399221eddb2e8535",
+    "version": 37,
+    "identityHash": "e20f774d9ab6be0d6b19198d2fb54101",
     "entities": [
       {
         "tableName": "messages",
@@ -986,6 +986,49 @@
         ]
       },
       {
+        "tableName": "contact_pictures",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "jpeg",
+            "columnName": "jpeg",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rev",
+            "columnName": "rev",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "conversation_id"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "conversations",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "conversation_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
         "tableName": "inbox_journal",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`frame_digest` TEXT NOT NULL, `sender_did` TEXT NOT NULL, `message_id` TEXT NOT NULL, `payload` TEXT, `state` TEXT NOT NULL, `attempts` INTEGER NOT NULL, `received_at` INTEGER NOT NULL, PRIMARY KEY(`frame_digest`))",
         "fields": [
@@ -1421,7 +1464,7 @@
       },
       {
         "tableName": "group_leave_outbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` TEXT NOT NULL, `recipient_did` TEXT NOT NULL, `our_group_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `erase` INTEGER NOT NULL, `not_before` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`group_id`, `our_group_did`, `recipient_did`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` TEXT NOT NULL, `recipient_did` TEXT NOT NULL, `our_group_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `erase` INTEGER NOT NULL, `not_before` INTEGER NOT NULL DEFAULT 0, `successor_did` TEXT, PRIMARY KEY(`group_id`, `our_group_did`, `recipient_did`))",
         "fields": [
           {
             "fieldPath": "groupId",
@@ -1459,6 +1502,11 @@
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
+          },
+          {
+            "fieldPath": "successorDid",
+            "columnName": "successor_did",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -3264,54 +3312,11 @@
             "id"
           ]
         }
-      },
-      {
-        "tableName": "contact_pictures",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "conversationId",
-            "columnName": "conversation_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "jpeg",
-            "columnName": "jpeg",
-            "affinity": "BLOB",
-            "notNull": true
-          },
-          {
-            "fieldPath": "rev",
-            "columnName": "rev",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "conversation_id"
-          ]
-        },
-        "foreignKeys": [
-          {
-            "table": "conversations",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "conversation_id"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd2782eb49a538082399221eddb2e8535')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e20f774d9ab6be0d6b19198d2fb54101')"
     ]
   }
 }

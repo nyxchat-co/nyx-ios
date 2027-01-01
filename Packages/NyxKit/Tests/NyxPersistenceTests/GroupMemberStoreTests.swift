@@ -497,29 +497,19 @@ struct GroupMemberStoreTests {
     #expect(try await groupMemberStore.getAdminDid(groupId: Self.otherGroupId) == nil)
   }
 
-  @Test("observeIsCreator is nil without our row, false for another creator, true for ours")
-  func observeIsCreator() async throws {
-    var updates = groupMemberStore.observeIsCreator(groupId: Self.groupId).makeAsyncIterator()
-    #expect(try await updates.next() == .some(nil))
-
-    try await groupMemberStore.insertMember(member(Self.ourGroupDid, isSelf: true))
-    #expect(try await updates.next() == false)
-
-    // A creator who is not us
-    try await groupMemberStore.fillAdminDid(groupId: Self.groupId, adminDid: Self.bobGroupDid)
-    #expect(try await updates.next() == false)
-
-    // Our own DID as the creator
-    try await database.write { db in
-      try db.execute(sql: "UPDATE group_members SET admin_did = group_did WHERE is_self = 1")
-    }
-    #expect(try await updates.next() == true)
-  }
-
   @Test("a stream gives no new result for a write to a column its query does not read")
   func streamSkipsWritesToColumnsItDoesNotRead() async throws {
     try await groupMemberStore.insertMember(member(Self.ourGroupDid, isSelf: true))
-    let stream = groupMemberStore.observeIsCreator(groupId: Self.groupId)
+    let groupId = Self.groupId
+    let stream = database.observe { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT IFNULL(admin_did = group_did, 0) FROM group_members WHERE group_id = ? AND \
+          is_self = 1
+          """,
+        arguments: [groupId])
+    }
     let values = OSAllocatedUnfairLock<[Bool?]>(initialState: [])
     // The reader takes each value as it comes: the stream keeps only the newest one, so a value
     // left unread would be replaced by the next, and the test could not see it

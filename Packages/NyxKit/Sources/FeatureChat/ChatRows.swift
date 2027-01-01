@@ -611,7 +611,10 @@ private func isPlainSystemText(_ content: String) -> Bool { !content.hasPrefix("
 private func systemRowOf(_ message: Message, currentUserDid: String?) -> ChatRow.SystemRow {
   let line = SystemLineCodec.decode(message.content)
   var byOwn = false
-  if let byDid = line?.byDid {
+  // A new admin's line is "you" when the member it is about is us: it names nobody who did it
+  if case .memberChanged(.admin, let memberDid, _) = line {
+    byOwn = isOwnMessage(senderId: memberDid, currentUserDid: currentUserDid)
+  } else if let byDid = line?.byDid {
     byOwn = isOwnMessage(senderId: byDid, currentUserDid: currentUserDid)
   }
   return ChatRow.SystemRow(id: message.id, content: message.content, line: line, byOwn: byOwn)

@@ -52,6 +52,20 @@ public struct GroupLeaveOutboxStore: Sendable {
     }
   }
 
+  /// The times after `now` at which a held leave is free to go.
+  public func getHeldUntil(now: Int64) async throws -> [Int64] {
+    try await database.read { db in
+      try Int64.fetchAll(
+        db,
+        sql: """
+          SELECT DISTINCT d.not_before FROM group_leave_outbox AS o JOIN group_leave_delay AS d \
+          ON d.group_id = o.group_id AND d.our_group_did = o.our_group_did \
+          WHERE d.not_before > :now
+          """,
+        arguments: ["now": now])
+    }
+  }
+
   /// The leaves from `ourGroupDid` of `groupId` wait until `notBefore`: the second DID of a moving
   /// group sends minutes behind the first.
   public func setDelay(groupId: String, ourGroupDid: String, notBefore: Int64) async throws {

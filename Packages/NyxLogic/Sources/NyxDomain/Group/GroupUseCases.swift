@@ -175,17 +175,43 @@ public struct GetLeftGroupMemberNamesUseCase: NoParamsUseCase {
   }
 }
 
-/// Observes whether we created a group (`docs/protocols/groups.md`, "Leaving and removal"): only
-/// the creator is offered the removal of a member.
-public struct ObserveIsGroupCreatorUseCase: Sendable {
+/// Observes who administers a group (`docs/protocols/groups.md`, "Handing the group over"): only
+/// the admin is offered the removal of a member and the group's name and picture, and what the
+/// admin's leave asks depends on who can take over.
+public struct ObserveGroupAdminUseCase: Sendable {
   private let groupRepository: any GroupRepository
 
   public init(groupRepository: any GroupRepository) {
     self.groupRepository = groupRepository
   }
 
-  public func callAsFunction(groupId: String) -> AsyncThrowingStream<Bool, any Error> {
-    groupRepository.observeIsGroupCreator(groupId: groupId)
+  public func callAsFunction(groupId: String) -> AsyncThrowingStream<GroupAdmin, any Error> {
+    groupRepository.observeGroupAdmin(groupId: groupId)
+  }
+}
+
+/// Asks who takes over a group we administer before its chat is deleted: the choice the leave sheet
+/// would show, or nil where nobody is asked (we are not the admin, nobody else is in the group, or
+/// this is a linked device).
+public struct AskSuccessorUseCase: UseCase {
+  private let groupRepository: any GroupRepository
+
+  public init(groupRepository: any GroupRepository) {
+    self.groupRepository = groupRepository
+  }
+
+  public func callAsFunction(_ groupId: String) async throws -> SuccessorChoice? {
+    for try await admin in groupRepository.observeGroupAdmin(groupId: groupId) {
+      guard admin.leavesOthers else { return nil }
+      for try await members in groupRepository.getGroupMembers(groupId: groupId) {
+        let named = members.map {
+          SuccessorCandidate(groupDid: $0.groupDid, name: $0.shownName)
+        }
+        return LeaveAsAdmin.asked(of: admin, members: named, chosen: nil)?.choice
+      }
+      return nil
+    }
+    return nil
   }
 }
 
@@ -314,7 +340,7 @@ public struct LeaveGroupUseCase: Sendable {
 
   /// - Returns: success once the leave is recorded, or `AppError.validationError` for a blank
   ///   group id, which reaches no repository.
-  public func callAsFunction(groupId: String) async -> AppResult<Void> {
+  public func callAsFunction(groupId: String, successor: String? = nil) async -> AppResult<Void> {
     if groupId.isBlank {
       return .error(.validationError(message: "Group ID cannot be empty"))
     }
@@ -324,7 +350,7 @@ public struct LeaveGroupUseCase: Sendable {
       await group.next()
       group.cancelAll()
     }
-    return await groupRepository.leaveGroup(groupId: groupId).map { _ in }
+    return await groupRepository.leaveGroup(groupId: groupId, successor: successor).map { _ in }
   }
 }
 

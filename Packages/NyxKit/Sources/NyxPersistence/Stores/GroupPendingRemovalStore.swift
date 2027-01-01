@@ -1,12 +1,12 @@
 import GRDB
 
-/// The removals that arrived before we knew the group's creator (`docs/protocols/groups.md`,
+/// The removals from somebody we do not know to be the group's admin (`docs/protocols/groups.md`,
 /// "Leaving and removal"): nyx-android's `GroupPendingRemovalDao`, one method per DAO method, with
 /// its SQL.
 ///
-/// Rows are written by a `group-remove` that cannot be checked yet, and all of a group's rows go
-/// at once: when a roster records the creator (the creator's are applied, the rest discarded), or
-/// when the group is no longer ours. Each write is a transaction of its own, or part of the
+/// Rows are written by a `group-remove` that cannot be applied yet. A row goes when its sender is
+/// the admin and it is applied, when its sender is no longer a member, when it is too old, or when
+/// the group is no longer ours. Each write is a transaction of its own, or part of the
 /// `GRDBTransactionRunner` transaction the caller runs in.
 public struct GroupPendingRemovalStore: Sendable {
   private let database: NyxDatabase
@@ -72,6 +72,23 @@ public struct GroupPendingRemovalStore: Sendable {
       try GroupPendingRemovalRecord.fetchAll(
         db, sql: "SELECT * FROM group_pending_removals WHERE group_id = :groupId ORDER BY id ASC",
         arguments: ["groupId": groupId])
+    }
+  }
+
+  /// Drops the removal `id`, once it was applied or can never be.
+  public func delete(id: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM group_pending_removals WHERE id = :id", arguments: ["id": id])
+    }
+  }
+
+  /// Drops the removals of every group received before `cutoff`.
+  public func deleteReceivedBefore(_ cutoff: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM group_pending_removals WHERE received_at < :cutoff",
+        arguments: ["cutoff": cutoff])
     }
   }
 

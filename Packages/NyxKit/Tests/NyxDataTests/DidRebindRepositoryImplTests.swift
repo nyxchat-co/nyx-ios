@@ -35,6 +35,7 @@ struct DidRebindRepositoryImplTests {
   private let forgotten = OSAllocatedUnfairLock(initialState: [String]())
   private let followed = OSAllocatedUnfairLock(initialState: [String]())
   private let backupMarks = OSAllocatedUnfairLock(initialState: 0)
+  private let settled = OSAllocatedUnfairLock(initialState: [String]())
   private let readvertised = OSAllocatedUnfairLock(initialState: [String]())
 
   private struct PendingMove: GroupMoveLeave {
@@ -95,7 +96,8 @@ struct DidRebindRepositoryImplTests {
         }
       }, groupMoves: groupMoves, chatMoves: chatMoves,
       readvertise: { [readvertised] did in readvertised.withLock { $0.append(did) } },
-      backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } })
+      backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } },
+      settleAdmin: { [settled] groupId in settled.withLock { $0.append(groupId) } })
   }
 
   private func givenDirectChat(ours: String = DidRebindRepositoryImplTests.ourDid) async throws {
@@ -324,6 +326,8 @@ struct DidRebindRepositoryImplTests {
     let participants = try await storage.conversations.getConversationById(Self.groupId)
       .map { ConversationMapper.toDomainModel($0) }?.participants.map(\.userId)
     #expect(participants == [Self.ourDid, Self.newDid])
+    // A leave may have named the new DID before the move came
+    #expect(settled.withLock { $0 } == [Self.groupId])
   }
 
   @Test("a replay of a group member's move finds the old DID retired and changes nothing")

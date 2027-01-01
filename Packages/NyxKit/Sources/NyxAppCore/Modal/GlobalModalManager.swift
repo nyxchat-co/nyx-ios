@@ -508,11 +508,14 @@ public final class GlobalModalManager: BaseViewModel {
   /// next one.
   @ObservationIgnored private var createGroupModalsClosed = 0
 
-  public func showCreateGroupModal() {
+  /// Shows the dialog that names a new group, named `name` to start with. With `sameMembersAs` the
+  /// new group starts with our contacts among that group's members.
+  public func showCreateGroupModal(name: String = "", sameMembersAs: String? = nil) {
     createGroupModalState.isVisible = true
-    createGroupModalState.groupName = ""
-    createGroupModalState.profileInitials = ""
+    createGroupModalState.groupName = name
+    createGroupModalState.profileInitials = KotlinText.isBlank(name) ? "" : generateInitials(name)
     createGroupModalState.error = nil
+    createGroupModalState.sameMembersAs = sameMembersAs
   }
 
   public func hideCreateGroupModal() {
@@ -570,7 +573,9 @@ public final class GlobalModalManager: BaseViewModel {
       if case .success(let conversation) = result {
         hideCreateGroupModal()
         // The conversation id and the protocol group id are the same value.
-        navigationHandler.send(ScreenNavigation.modalCreatedGroup(conversation.id))
+        navigationHandler.send(
+          ScreenNavigation.modalCreatedGroup(
+            conversation.id, sameMembersAs: current.sameMembersAs))
       } else {
         // The error's message is the data layer's diagnostic text; it is never shown.
         log.warning("Group creation failed")
