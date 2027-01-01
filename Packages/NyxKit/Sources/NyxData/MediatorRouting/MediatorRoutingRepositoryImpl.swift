@@ -12,6 +12,7 @@ import NyxProtocol
 public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
   private let conversationStore: ConversationStore
   private let groupMemberStore: GroupMemberStore
+  private let endedMemberships: EndedGroupMembershipStore
   private let deviceStore: DeviceStore?
   private let mediatorAuthAdvertiser: any MediatorAdvertising
   private let clock: any NyxClock
@@ -19,11 +20,13 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
   public convenience init(
     conversationStore: ConversationStore,
     groupMemberStore: GroupMemberStore,
+    endedMemberships: EndedGroupMembershipStore,
     deviceStore: DeviceStore? = nil,
     mediatorAuthAdvertiser: any MediatorAdvertising
   ) {
     self.init(
       conversationStore: conversationStore, groupMemberStore: groupMemberStore,
+      endedMemberships: endedMemberships,
       deviceStore: deviceStore, mediatorAuthAdvertiser: mediatorAuthAdvertiser,
       clock: SystemClock())
   }
@@ -31,12 +34,14 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
   init(
     conversationStore: ConversationStore,
     groupMemberStore: GroupMemberStore,
+    endedMemberships: EndedGroupMembershipStore,
     deviceStore: DeviceStore? = nil,
     mediatorAuthAdvertiser: any MediatorAdvertising,
     clock: any NyxClock
   ) {
     self.conversationStore = conversationStore
     self.groupMemberStore = groupMemberStore
+    self.endedMemberships = endedMemberships
     self.deviceStore = deviceStore
     self.mediatorAuthAdvertiser = mediatorAuthAdvertiser
     self.clock = clock
@@ -51,6 +56,10 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
     let roots = directDids + (try await groupMemberStore.getAllOurGroupDids())
     let dids = (try await speakingAs(roots)) + (try await deviceReceiveDids())
     return distinctTexts(dids.filter { !AndroidText.isBlank($0) })
+  }
+
+  public func endedGroupReceiveDids() async throws -> [String] {
+    try await speakingAs(try await endedMemberships.getDidsWithKeys())
   }
 
   public func waitingReceiveDids(olderThan age: Duration) async throws -> [String] {
