@@ -17,12 +17,17 @@ public struct BackupSummary: Sendable, Equatable {
   public var rows: Int64
   public var mediaFiles: Int
   public var bytes: Int64
+  /// A backup file was written without rows of the database that could not be read.
+  public var incomplete: Bool
 
-  public init(records: Int64, rows: Int64, mediaFiles: Int, bytes: Int64) {
+  public init(
+    records: Int64, rows: Int64, mediaFiles: Int, bytes: Int64, incomplete: Bool = false
+  ) {
     self.records = records
     self.rows = rows
     self.mediaFiles = mediaFiles
     self.bytes = bytes
+    self.incomplete = incomplete
   }
 }
 

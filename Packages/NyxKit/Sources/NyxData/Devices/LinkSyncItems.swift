@@ -159,11 +159,16 @@ public struct AccountDeleteSync: AccountDeleteNotice {
   private let store: DeviceStore
   private let directory: DeviceDirectory
   private let outbox: SyncOutbox
+  private let sleeper: any Clock<Duration>
 
-  public init(store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox) {
+  public init(
+    store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox,
+    sleeper: any Clock<Duration> = ContinuousClock()
+  ) {
     self.store = store
     self.directory = directory
     self.outbox = outbox
+    self.sleeper = sleeper
   }
 
   public func send() async {
@@ -175,15 +180,16 @@ public struct AccountDeleteSync: AccountDeleteNotice {
       owedTo = devices
     } else {
       guard let main = devices.first(where: \.main) else { return }
-      await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
-      owedTo = [main]
+      let queued = await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
+      // Nothing is waited for when the item was not stored: it does not go
+      owedTo = queued ? [main] : []
     }
     // Only an ACKed item leaves the queue; the wipe that follows takes the rest with it
     for _ in 0..<Self.waitSteps {
       var owed = false
       for device in owedTo where !(await outbox.nothingOwedTo(deviceId: device.id)) { owed = true }
       if !owed { return }
-      try? await Task.sleep(for: Self.waitStep)
+      try? await sleeper.sleep(for: Self.waitStep)
     }
   }
 }

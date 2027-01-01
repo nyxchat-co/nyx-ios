@@ -43,7 +43,7 @@ public struct CreateBackupScreen: View {
       case .confirm(let positions, let wrong):
         ConfirmStep(positions: positions, wrong: wrong, typed: $typed)
       case .working(let bytes): working(bytes)
-      case .done: done
+      case .done(let summary): done(summary)
       case .failed: failed
       }
     }
@@ -157,10 +157,11 @@ public struct CreateBackupScreen: View {
     }
   }
 
-  private var done: some View {
+  private func done(_ summary: BackupSummary) -> some View {
     Group {
       VStack(alignment: .leading, spacing: NyxDimensions.spacingSmall) {
         BodyText(L10n.string(.backupCreateDoneTitle), style: NyxTypography.titleLarge)
+        if summary.incomplete { ErrorLine(L10n.string(.backupCreateDoneIncomplete)) }
         SecondaryText(L10n.string(.backupCreateDoneMessage), style: NyxTypography.bodyLarge)
       }
     }

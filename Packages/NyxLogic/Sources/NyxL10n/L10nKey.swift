@@ -161,6 +161,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case backupConfirmInstructions = "backup_confirm_instructions"
   case backupConfirmWordLabel = "backup_confirm_word_label"
   case backupCreateAction = "backup_create_action"
+  case backupCreateDoneIncomplete = "backup_create_done_incomplete"
   case backupCreateDoneMessage = "backup_create_done_message"
   case backupCreateDoneTitle = "backup_create_done_title"
   case backupCreateErrorIo = "backup_create_error_io"

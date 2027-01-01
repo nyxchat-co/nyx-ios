@@ -1,12 +1,14 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxFoundation
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// A join that did not finish: what it erases, what it leaves alone, and what the next process
 /// makes of a mark the one before left.
@@ -30,12 +32,66 @@ struct JoinStartOverTests {
 
   private func rig(
     stage: JoinStage?, setupComplete: Bool = false, restorePending: Bool = false,
-    level: PrivacyLevel = .standard
+    level: PrivacyLevel = .standard, sleeper: any Clock<Duration> = ContinuousClock()
   ) -> JoinRig {
     JoinRig(
       db: db, outbox: outbox, transport: transport, env: LevelEnvironment(chosen: level),
       archive: EmptyLinkArchive(), marker: MemoryJoinMarker(stage), setupComplete: setupComplete,
-      restorePending: restorePending)
+      restorePending: restorePending, sleeper: sleeper)
+  }
+
+  private func refuseQueueing() async throws {
+    try await db.database.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER no_room BEFORE INSERT ON sync_outbox \
+          BEGIN SELECT RAISE(ABORT, 'no room'); END
+          """)
+    }
+  }
+
+  @Test("a left that could not be queued is tried again, not taken for sent")
+  func unqueuedLeftIsTriedAgain() async throws {
+    try await givenPair(main: true)
+    try await givenAChat()
+    try await refuseQueueing()
+    let clock = TestClock()
+    let rig = rig(stage: .filed, sleeper: clock)
+
+    #expect(await rig.join.isPending())
+    _ = await rig.join.showCode()
+    #expect(await waitUntil { clock.deadlines.contains(.at(UnfinishedJoin.retry)) })
+    #expect(rig.leaver.notices.isEmpty)
+    try await db.database.write { database in try database.execute(sql: "DROP TRIGGER no_room") }
+
+    #expect(
+      await waitUntil {
+        clock.advance(by: UnfinishedJoin.retry)
+        return !rig.leaver.notices.isEmpty
+      })
+    #expect(wire.sent.contains { $0.envelope.contains("left") })
+  }
+
+  @Test("an account delete waits for nothing when its left could not be queued")
+  func unqueuedLeftIsNotWaitedFor() async throws {
+    try await givenPair(main: true)
+    // Something else is owed to the main device, so the queue is not empty
+    try await SyncStore(database: db.database).enqueue(
+      deviceId: Self.nonce, kind: "read", conversationId: nil, body: "{}", now: 0, replacing: false)
+    try await refuseQueueing()
+    let clock = TestClock()
+    let delete = AccountDeleteSync(
+      store: db.deviceStore, directory: db.devices, outbox: outbox, sleeper: clock)
+    let done = OSAllocatedUnfairLock(initialState: false)
+
+    let sending = Task {
+      await delete.send()
+      done.withLock { $0 = true }
+    }
+
+    #expect(await waitUntil { done.withLock { $0 } })
+    #expect(clock.sleepRequestCount == 0)
+    sending.cancel()
   }
 
   private func givenPair(main: Bool) async throws {

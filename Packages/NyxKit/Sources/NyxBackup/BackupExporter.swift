@@ -2,6 +2,7 @@ import Foundation
 import NyxArchiveFormat
 import NyxAttachments
 import NyxDomain
+import NyxFoundation
 import NyxNavia
 import NyxPersistence
 import NyxProtocol
@@ -15,11 +16,18 @@ import NyxProtocol
 /// held in memory beyond one record and the navia values, which are zeroed where they are held once
 /// the records are written. The copies made on the way (the encoded record, the encrypting stream's
 /// buffers) are out of reach of the wipe.
+///
+/// A backup file, and only that, is written around damaged rows of the message tables
+/// (`TableSpec.mayBeLost`): it holds what reads and nothing that hangs off a row it left out, and
+/// its summary says so. A transfer erases the phone it leaves, so it fails instead, as does damage
+/// anywhere else.
 final class BackupExporter: Sendable {
   static let minReader = 1
   static let partSuffix = ".part"
   static let maxRowsPerRecord = 500
   static let maxRecordBytes = 512 * 1024
+  private static let maxLookups = 500
+  private static let log = NyxLog(.backup)
 
   private let database: BackupDatabase
   private let navia: any NaviaEntryStore
@@ -123,6 +131,11 @@ final class BackupExporter: Sendable {
       // A new device has an account of its own: it takes none of this one's epoch
       let epoch: Int64 = link || history ? 0 : (try deviceEpoch.get() ?? 0)
       let createdAt = now()
+      // Looked for ahead of the export's read: after a damaged page its connection reads nothing
+      // more
+      var isBackupFile = false
+      if case .passphrase = source { isBackupFile = !link && !history }
+      let salvage = isBackupFile ? try await self.salvage(cancel: cancel) : nil
 
       let box = Unchecked(archiveWriter)
       let report: @Sendable () -> Void = { [counting] in
@@ -143,13 +156,13 @@ final class BackupExporter: Sendable {
           payload: try Self.manifest(
             scope: scope, session: session, includeMedia: includeMedia,
             appVersionCode: appVersionCode,
-            createdAt: createdAt, deviceEpoch: epoch))
+            createdAt: createdAt, deviceEpoch: epoch, salvage: salvage))
         report()
         var rows: Int64 = 0
         for table in scope.tables {
           rows += try Self.writeTable(
-            writer: writer, session: session, scope: scope, table: table, cancel: cancel,
-            report: report)
+            writer: writer, session: session, scope: scope, table: table, salvage: salvage,
+            cancel: cancel, report: report)
         }
         var naviaEntries = 0
         for (category, entry) in held.value.carried {
@@ -166,7 +179,10 @@ final class BackupExporter: Sendable {
           try writer.writeRecord(type: RecordType.prefs, payload: prefsRecord)
           report()
         }
-        let names = includeMedia ? try Self.attachmentFileNames(session, history: history) : []
+        var names: [String] = []
+        if includeMedia {
+          names = try salvage?.fileNames ?? Self.attachmentFileNames(session, history: history)
+        }
         return Snapshot(rows: rows, mediaNames: names)
       }
       // The secrets are written; the media below is streamed without them
@@ -190,7 +206,8 @@ final class BackupExporter: Sendable {
       progress(BackupProgress(bytes: counting.count, records: records))
       Diag.event(.backupExport, (.outcome, 0))
       return BackupSummary(
-        records: records, rows: snapshot.rows, mediaFiles: mediaFiles, bytes: counting.count)
+        records: records, rows: snapshot.rows, mediaFiles: mediaFiles, bytes: counting.count,
+        incomplete: salvage != nil)
     } catch {
       if !(error is CancellationError) { Diag.event(.backupExport, (.outcome, 1)) }
       // The sink is closed once whichever way the stream ended
@@ -198,6 +215,64 @@ final class BackupExporter: Sendable {
       try? counting.close()
       throw error
     }
+  }
+
+  // MARK: Damage
+
+  /// An export around damage: the rows of each damaged table that read, and what was written, for
+  /// the rows that hang off it. The export's one read is all that writes to it.
+  private final class Salvage: @unchecked Sendable {
+    let readable: [String: [Int64]]
+    /// The ids written of `messages` and `attachments`, by their UTF-8 bytes.
+    private var written: [String: Set<[UInt8]>] = [:]
+    private var files: Set<[UInt8]> = []
+    private var names: [String] = []
+
+    init(readable: [String: [Int64]]) {
+      self.readable = readable
+    }
+
+    /// The attachment files the written items name, as `ExportScope.attachmentFilesSQL` does for a
+    /// whole database, in the same order.
+    var fileNames: [String] { names.sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) } }
+
+    func hasParent(_ parent: ParentRow, of row: ArchiveRow) -> Bool {
+      guard case .text(let id)? = row[parent.column] else { return false }
+      return written[parent.table]?.contains(Array(id.utf8)) == true
+    }
+
+    func note(_ table: String, _ row: ArchiveRow) {
+      guard table == "messages" || table == "attachments", case .text(let id)? = row["id"] else {
+        return
+      }
+      written[table, default: []].insert(Array(id.utf8))
+      if table != "attachments" { return }
+      if case .text(let name)? = row["local_file"] { add(name) }
+      if case .text(let name)? = row["source_uri"], !name.utf8.contains(UInt8(ascii: ":")) {
+        add(name)
+      }
+    }
+
+    private func add(_ name: String) {
+      if files.insert(Array(name.utf8)).inserted { names.append(name) }
+    }
+  }
+
+  /// The damaged tables a backup file is written around, or nil when they all read.
+  private func salvage(cancel: CancelFlag) async throws -> Salvage? {
+    let rows = DamagedRows(database: database, cancel: cancel)
+    var readable: [String: [Int64]] = [:]
+    for table in ExportScope.tables where table.mayBeLost {
+      guard let left = try await rows.readable(table.name) else { continue }
+      // Without one message there is no backup of the chats to speak of
+      if table.name == "messages" && left.isEmpty {
+        throw ExportScopeError("No message can be read")
+      }
+      readable[table.name] = left
+    }
+    if readable.isEmpty { return nil }
+    Self.log.warning("Part of the database could not be read; the backup file leaves it out")
+    return Salvage(readable: readable)
   }
 
   // MARK: Contacts
@@ -303,7 +378,7 @@ final class BackupExporter: Sendable {
 
   private static func writeTable(
     writer: ArchiveWriter, session: BackupSession, scope: ExportScope, table: TableSpec,
-    cancel: CancelFlag, report: () -> Void
+    salvage: Salvage?, cancel: CancelFlag, report: () -> Void
   ) throws -> Int64 {
     var written: Int64 = 0
     var chunk: [JSONObject] = []
@@ -316,9 +391,24 @@ final class BackupExporter: Sendable {
       chunkBytes = 0
       report()
     }
-    try session.forEachRow(table.selectSQL) { row in
+    // A child's condition is a subquery over its parent table, which would run into that table's
+    // damaged pages
+    let parent = salvage == nil ? nil : table.parent
+    var selects = [table.selectSQL]
+    if let readable = salvage?.readable[table.name] {
+      selects = stride(from: 0, to: readable.count, by: maxLookups).map { start in
+        table.selectSQL(
+          rowids: readable[start..<min(start + maxLookups, readable.count)],
+          conditional: parent == nil)
+      }
+    } else if parent != nil {
+      selects = [TableSpec(table.name, nil, columns: table.columns).selectSQL]
+    }
+    func take(_ row: ArchiveRow) throws {
       try cancel.check()
       guard scope.keepRow(table, row) else { return }
+      if let parent, salvage?.hasParent(parent, of: row) != true { return }
+      salvage?.note(table.name, row)
       var carried = AndroidShape.export(table.name, row)
       if !table.blanked.isEmpty {
         carried = ArchiveRow(
@@ -331,6 +421,7 @@ final class BackupExporter: Sendable {
       written += 1
       if chunk.count >= maxRowsPerRecord || chunkBytes >= maxRecordBytes { try flush() }
     }
+    for select in selects { try session.forEachRow(select, take) }
     try flush()
     return written
   }
@@ -352,10 +443,14 @@ final class BackupExporter: Sendable {
 
   private static func manifest(
     scope: ExportScope, session: BackupSession, includeMedia: Bool, appVersionCode: Int,
-    createdAt: Int64, deviceEpoch: Int64
+    createdAt: Int64, deviceEpoch: Int64, salvage: Salvage?
   ) throws -> [UInt8] {
     var counts = JSONObject()
-    for table in scope.tables { counts.put(table.name, try session.count(table.countSQL)) }
+    for table in scope.tables {
+      // No reader needs the counts, and these cannot be taken around damage
+      if let salvage, table.parent != nil || salvage.readable[table.name] != nil { continue }
+      counts.put(table.name, try session.count(table.countSQL))
+    }
     var manifest = JSONObject()
     manifest.put("format", Int64(ArchiveHeader.currentFormat))
     manifest.put("min_reader", Int64(minReader))

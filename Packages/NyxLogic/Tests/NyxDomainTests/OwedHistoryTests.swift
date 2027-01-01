@@ -327,6 +327,18 @@ struct OwedHistoryTests {
     #expect(fetcher.calls.isEmpty)
   }
 
+  @Test("a raise that fails with the level unmoved lets the history come by itself again")
+  func aFailedRaise() async {
+    route.setRaising(true)
+    owed.start()
+    #expect(await waitUntil { owed.historyState == .needsTap })
+
+    route.setRaising(false)
+
+    #expect(await reaches(1))
+    #expect(fetcher.calls.map(\.byPerson) == [false])
+  }
+
   @Test("back at Standard the history comes by itself again")
   func standardAgain() async {
     route.move(to: .tor)
@@ -430,6 +442,7 @@ private final class ScriptedRoute: HistoryRoute {
   func setRaising(_ pending: Bool) { raising.value = pending }
 
   func observePrivacyLevel() -> AsyncStream<PrivacyLevel> { level.observe() }
+  func observeRaisePending() -> AsyncStream<Bool> { raising.observe() }
 
   func whileDirect(_ send: @escaping @Sendable () async -> Void) async {
     guard knownDirect else { return }
