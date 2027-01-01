@@ -59,6 +59,7 @@ public final class FakeGroupRepository: GroupRepository {
     case getGroupsWithPendingRoster
     case resendPendingRoster(groupId: String)
     case finishLeaves
+    case settleAdmins
   }
 
   /// What each member answers.
@@ -176,6 +177,7 @@ public final class FakeGroupRepository: GroupRepository {
       }
     public var getGroupsWithPendingRoster: @Sendable () async throws -> [String] = { [] }
     public var finishLeaves: @Sendable () async -> Void = {}
+    public var settleAdmins: @Sendable () async -> Void = {}
     public var resendPendingRoster:
       @Sendable (_ groupId: String) async -> AppResult<GroupFanOutResult> = { _ in
         notStubbed("resendPendingRoster")
@@ -425,6 +427,10 @@ public final class FakeGroupRepository: GroupRepository {
 
   public func finishLeaves(from ourDid: String?) async {
     await record(.finishLeaves, \.finishLeaves)()
+  }
+
+  public func settleAdmins() async {
+    await record(.settleAdmins, \.settleAdmins)()
   }
 
   public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {

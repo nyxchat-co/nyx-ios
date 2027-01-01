@@ -25,6 +25,22 @@ extension GroupRepositoryImpl {
     }
   }
 
+  /// Looks again at every group whose admin is somebody else: a lock or a kill can fall between a
+  /// member's move and the look that follows it, and nothing else asks before the next leave or
+  /// roster.
+  public func settleAdmins() async {
+    do {
+      for groupId in try await groupMemberStore.getGroupsWithAnotherAdmin() {
+        try Task.checkCancellation()
+        await settleAdmin(groupId: groupId)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("Looking for the admins of the groups failed: \(errorTypeName(error))")
+    }
+  }
+
   /// Hands `groupId` on from an admin who left to the member their leave named, and on from that one
   /// if they left too, inside the caller's transaction; the caller holds `rosterLock`.
   ///

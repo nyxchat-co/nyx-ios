@@ -435,9 +435,10 @@ public final class IncomingGroupMessageHandler: Sendable {
   /// and has not left, and `did` is not the creator, which `GroupRepository.recordMemberRemoved`
   /// checks in the transaction that writes. Only the creator may remove a member, so without the
   /// first two any member could remove any other, for good. A removal that names us closes the
-  /// group here, and a `group-leave` goes only to the members who joined through us. While we do
-  /// not know who created the group, the repository keeps the removal and decides once a roster
-  /// names the creator.
+  /// group here, and our `group-leave` answers it: to every member but the one who removed us
+  /// when it arrived live, and only to the members who joined through us when it is taken late.
+  /// While we do not know who created the group, the repository keeps the removal and decides
+  /// once a roster names the creator.
   ///
   /// Every drop logs fixed text only: no DID, group id or name.
   private func handleGroupRemove(_ messageJson: JSONObject) async throws {

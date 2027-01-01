@@ -61,8 +61,9 @@ public protocol SyncRecording: Sendable {
 
   /// We are about to leave `groupId`. Where the items of a chat travel on the chat's own mailbox, the
   /// leave closes it: the other devices are told now, and `groupLeft` then only drops what did not
-  /// go. Does nothing at the other levels.
-  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async
+  /// go. Does nothing at the other levels. `successor`, who takes the group over, stays on this
+  /// phone with the queued leave, for a retry.
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?, successor: String?) async
 
   /// The leaves the other devices are still to be told of. One of a group we are still in was cut
   /// off between `leaving` and the leave itself.
@@ -107,16 +108,18 @@ extension SyncRecording {
 }
 
 /// A leave of `groupId` made here `at` (epoch ms) that is queued for the other devices; `erase` is
-/// what it asks the members.
+/// what it asks the members, and `successor` the member picked to take the group over.
 public struct QueuedLeave: Sendable, Hashable {
   public let groupId: String
   public let erase: Bool
   public let at: Int64
+  public let successor: String?
 
-  public init(groupId: String, erase: Bool, at: Int64) {
+  public init(groupId: String, erase: Bool, at: Int64, successor: String? = nil) {
     self.groupId = groupId
     self.erase = erase
     self.at = at
+    self.successor = successor
   }
 }
 

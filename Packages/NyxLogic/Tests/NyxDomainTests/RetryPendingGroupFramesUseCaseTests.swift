@@ -71,13 +71,13 @@ struct RetryPendingGroupFramesUseCaseTests {
     #expect(Self.replays(in: groupRepository.calls) == ["roster:\(Self.oldestGroup)"])
   }
 
-  @Test("finishes a leave the app died in before anything is read or replayed")
+  @Test("finishes a leave the app died in, then looks for the admins, before anything is replayed")
   func finishesLeavesFirst() async throws {
     groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
 
     _ = try await useCase()
 
-    #expect(groupRepository.calls.first == .finishLeaves)
+    #expect(Array(groupRepository.calls.prefix(2)) == [.finishLeaves, .settleAdmins])
     #expect(replayCalls == ["roster:\(Self.oldestGroup)"])
   }
 

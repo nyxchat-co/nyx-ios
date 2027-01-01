@@ -524,6 +524,10 @@ public protocol GroupRepository: Sendable {
   /// mailbox's link has authenticated, `ourDid` being its DID; with nil, every other group is.
   func finishLeaves(from ourDid: String?) async
 
+  /// Looks again for the admin of every group whose admin is somebody else, and hands it on where
+  /// one who left has named a member who is here.
+  func settleAdmins() async
+
   /// Groups whose roster is still queued for at least one recipient, oldest queue first.
   func getGroupsWithPendingRoster() async throws -> [String]
 

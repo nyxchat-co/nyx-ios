@@ -25,9 +25,13 @@ extension GroupRepositoryImpl {
             groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt, lineAt: lineAt,
             keepAdminSession: fromLinkedDevice)
           guard outcome == .left || outcome == .alreadyLeft else { return (outcome, nil) }
-          if let successorDid {
+          // Their own phone is heard once: a leave of theirs that names nobody is kept as their
+          // own name, so that no later frame names anybody. Where only a linked device was heard,
+          // the phone has as long as its session is kept
+          if !fromLinkedDevice {
             try await groupMemberStore.nameSuccessor(
-              groupId: groupId, groupDid: memberGroupDid, named: successorDid)
+              groupId: groupId, groupDid: memberGroupDid, named: successorDid ?? memberGroupDid,
+              leftSince: leftAt - AppConstants.Group.keptSessionMaxAge.wholeMilliseconds)
           }
           let closed = try await resolveAdmin(groupId: groupId, at: leftAt, lineAt: lineAt)
           // Their own phone has been heard: nothing of theirs is left to open
@@ -207,7 +211,18 @@ extension GroupRepositoryImpl {
         } else if await isolated.isIsolated(joined.groupDid) {
           continue
         }
-        _ = await leaveGroup(groupId: leave.groupId, eraseMine: leave.erase)
+        // The pick goes on only while it could still be made: a leave that names one who cannot
+        // take over is refused, here and at every retry
+        var heir: String?
+        if let successor = leave.successor,
+          try await canHandTo(
+            groupId: leave.groupId, successor: successor, heard: nil,
+            mainDevice: try await devices?.isMain() ?? true)
+        {
+          heir = successor
+        }
+        _ = await leaveGroup(
+          groupId: leave.groupId, eraseMine: leave.erase, heard: nil, successor: heir)
       }
     } catch {
       log.error("A leave that was cut off could not be finished: \(errorTypeName(error))")
@@ -237,7 +252,7 @@ extension GroupRepositoryImpl {
       return .error(GroupFailure.successorUnavailable.appError)
     }
     if try await canLeave(groupId: groupId, heard: heard) {
-      await sync?.leaving(groupId: groupId, erase: eraseMine, heard: heard)
+      await sync?.leaving(groupId: groupId, erase: eraseMine, heard: heard, successor: successor)
     }
     // The checks share the transaction with the writes they guard, and rosterLock keeps an accept
     // or a roster delivery from working on the group's rows halfway through.

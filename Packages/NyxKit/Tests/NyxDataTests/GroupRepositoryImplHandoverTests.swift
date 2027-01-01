@@ -89,7 +89,7 @@ struct GroupRepositoryImplHandoverTests {
         via: true),
       UnheededName(
         testDescription: "a frame outside the ratchet", leaver: bob, names: carol,
-        channel: InboundChannel.bare),
+        channel: InboundChannel.bare, recorded: bob),
       UnheededName(
         testDescription: "a member who is not the admin", leaver: dave, names: carol,
         recorded: carol),
@@ -109,6 +109,31 @@ struct GroupRepositoryImplHandoverTests {
     #expect(try await row(name.leaver)?.adminDid == name.recorded)
     #expect(try await admin() == bob)
     #expect(try await lines() == [left(name.leaver)])
+  }
+
+  @Test("takes no name once the leaver's own phone has been heard without one")
+  func takesNoLaterName() async throws {
+    try await givenGroup(admin: bob)
+    try await leave(bob)
+
+    try await leave(bob, names: carol)
+
+    #expect(try await admin() == bob)
+    #expect(try await row(bob)?.adminDid == bob)
+    #expect(try await lines() == [left(bob)])
+  }
+
+  @Test(
+    "takes the name from the admin's phone for a month after a linked device's leave, and not after",
+    arguments: [(29, true), (31, false)])
+  func takesThePhonesNameForAMonth(days: Int, taken: Bool) async throws {
+    try await givenGroup(admin: bob)
+    try await leave(bob, via: true)
+    harness.clock.advance(by: .seconds(days * 24 * 60 * 60))
+
+    try await leave(bob, names: carol)
+
+    #expect(try await admin() == (taken ? carol : bob))
   }
 
   @Test("follows the names in whatever order the leaves come")
@@ -370,6 +395,50 @@ struct GroupRepositoryImplHandoverTests {
     #expect(
       try groupSuccess(await harness.repository.resendPendingLeave(groupId: groupID))
         == GroupFanOutResult(sent: 3, queued: 0))
+  }
+
+  @Test(
+    "a leave that was cut off names the member picked then, and nobody once they cannot take over")
+  func finishesALeaveWithThePick() async throws {
+    for able in [true, false] {
+      let harness = try GroupHarness()
+      let suite = GroupRepositoryImplHandoverTests(harness: harness)
+      let sync = RecordingSync()
+      harness.repository.setSyncRecorder(sync)
+      try await suite.givenGroup(admin: us, addedBy: nil)
+      if able { try await harness.members.markKnowsUsAdmin(ourDid: us, did: carol) }
+      let at = try #require(try await harness.members.getSelfMember(groupId: groupID)?.addedAt)
+      sync.leaves.withLock {
+        $0 = [QueuedLeave(groupId: groupID, erase: false, at: at, successor: carol)]
+      }
+
+      await harness.repository.finishLeaves(from: nil)
+
+      #expect(try await harness.members.getSelfMember(groupId: groupID) == nil, "able=\(able)")
+      #expect(sync.calls.first?.hasSuffix("to=\(carol)") == able, "able=\(able)")
+      let named = try harness.navia.packs.map {
+        try #require(try packedJSON($0.message).optJSONObject("body")).optString(
+          "admin", fallback: "")
+      }
+      #expect(named == Array(repeating: able ? carol : "", count: 3), "able=\(able)")
+    }
+  }
+
+  @Test(
+    "looks again for an admin who left, where nothing did after the member named had moved here")
+  func settlesTheAdminLeftUnsettled() async throws {
+    try await givenGroup(admin: bob)
+    // The state a lock leaves between the move and the look that follows it
+    try await harness.members.markLeft(
+      groupId: groupID, groupDid: bob, leftAt: 3_000, reason: "LEFT")
+    try await harness.members.nameSuccessor(
+      groupId: groupID, groupDid: bob, named: carol, leftSince: 0)
+    #expect(try await admin() == bob)
+
+    await harness.repository.settleAdmins()
+
+    #expect(try await admin() == carol)
+    #expect(try await lines() == [newAdmin(carol)])
   }
 
   @Test("says who administers the group: who can take over from us, and that it was handed to us")

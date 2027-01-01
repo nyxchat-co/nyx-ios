@@ -26,7 +26,8 @@ extension GroupCatchUpSchedule {
 /// then our own `group-leave` (E4.1a). Last, it deletes the Navia keys of the group DIDs whose
 /// membership ended and from which nothing is owed any more.
 ///
-/// Runs when the socket comes back authenticated, next to the message outbox. It walks the groups
+/// Runs when the socket comes back authenticated, next to the message outbox. It finishes the
+/// leaves that were cut off and looks again for the admins that left, and then walks the groups
 /// with a queued roster oldest queue first, each replay sending the group's current roster to every
 /// member still waiting for it, then the groups with an invite answer still owed, each replay
 /// answering every inviter still waiting, then the groups with a removal still owed, each replay
@@ -213,6 +214,8 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
 
   private func sweep() async throws -> Summary {
     await groupRepository.finishLeaves(from: nil)
+    try Task.checkCancellation()
+    await groupRepository.settleAdmins()
     try Task.checkCancellation()
     await groupRepository.sendQueuedInvites(from: nil)
     try Task.checkCancellation()

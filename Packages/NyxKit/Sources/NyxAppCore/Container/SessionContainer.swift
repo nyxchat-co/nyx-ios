@@ -1173,6 +1173,9 @@ public final class SessionContainer: Sendable {
         groupMemberStore: groupMemberStore, messageStore: messageStore,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: database),
         transaction: transaction, rosterLock: rosterLock,
+        settleAdmin: { [unowned self] groupId in
+          await groupRepository.settleAdmin(groupId: groupId)
+        },
         serviceEndpoint: { [unowned self] in app.mediatorOrigin.origin },
         mediatorDID: app.mediatorDID)
       ratchetService.setArrivalHandler { ours, peer in

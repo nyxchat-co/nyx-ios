@@ -261,6 +261,18 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
+  /// The groups we are in whose recorded admin is somebody else.
+  public func getGroupsWithAnotherAdmin() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT group_id FROM group_members WHERE is_self = 1 AND admin_did IS NOT NULL AND \
+          admin_did != group_did
+          """)
+    }
+  }
+
   /// Hands the admin our own row of `groupId` records from `from` on to `to`.
   public func repointAdmin(groupId: String, from: String, to: String) async throws {
     try await database.write { db in
@@ -344,16 +356,22 @@ public struct GroupMemberStore: Sendable {
   }
 
   /// Records on the tombstone of a member who left who they named as the next admin; the first name
-  /// stays. Only a leaver's own leave names anybody, and whether it counts is decided from our own
-  /// row.
-  public func nameSuccessor(groupId: String, groupDid: String, named: String) async throws {
+  /// stays, and none is taken on a tombstone older than `leftSince`. A leaver who named nobody is
+  /// recorded as naming themselves, which hands the group to nobody. Only a leaver's own leave names
+  /// anybody, and whether it counts is decided from our own row.
+  public func nameSuccessor(groupId: String, groupDid: String, named: String, leftSince: Int64)
+    async throws
+  {
     try await database.write { db in
       try db.execute(
         sql: """
           UPDATE group_members SET admin_did = :named WHERE group_id = :groupId AND group_did = \
-          :groupDid AND is_self = 0 AND left_reason = 'LEFT' AND admin_did IS NULL
+          :groupDid AND is_self = 0 AND left_reason = 'LEFT' AND admin_did IS NULL AND left_at >= \
+          :leftSince
           """,
-        arguments: ["groupId": groupId, "groupDid": groupDid, "named": named])
+        arguments: [
+          "groupId": groupId, "groupDid": groupDid, "named": named, "leftSince": leftSince,
+        ])
     }
   }
 
