@@ -65,9 +65,6 @@ public final class ChatViewModel: BaseViewModel {
   /// `VOICE_HOLD_HINT_MS`.
   static let voiceHoldHint = Duration.milliseconds(2_000)
 
-  /// How many levels the locked bar's waveform shows.
-  static let voiceLevelBars = 40
-
   /// How many messages the chat holds at first, and how many each page of older ones adds:
   /// `WINDOW_PAGE`.
   static let windowPage = 200
@@ -239,6 +236,9 @@ public final class ChatViewModel: BaseViewModel {
 
   /// `onCleared()` ran: whatever a recording still hands over is discarded.
   @ObservationIgnored var isCleared = false
+
+  /// The time and loudness of the recording under way, for the composer's strip.
+  let voiceMeter = VoiceMeter()
 
   /// The pending photo the editor is open on, with its bitmap, while it is; nil otherwise.
   var editing: PhotoEditing?
@@ -756,6 +756,7 @@ public final class ChatViewModel: BaseViewModel {
     isCleared = true
     voiceDraft?.discard()
     voiceDraft = nil
+    voiceMeter.clear()
     if ownsVoiceRecording {
       do {
         try discardVoiceRecordingUseCase()
