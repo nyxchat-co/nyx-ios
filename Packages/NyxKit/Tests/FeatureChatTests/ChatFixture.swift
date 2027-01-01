@@ -126,7 +126,7 @@ final class ChatFixture {
     groupRepository.stub {
       $0.getGroupMembers = { _ in TestStreams.of([]) }
       $0.getGroupSenders = { _ in TestStreams.of([]) }
-      $0.observeIsGroupCreator = { _ in TestStreams.of(false) }
+      $0.observeGroupAdmin = { _ in TestStreams.of(GroupAdmin()) }
       $0.getGroupsWeWereRemovedFrom = { TestStreams.of([]) }
     }
   }
