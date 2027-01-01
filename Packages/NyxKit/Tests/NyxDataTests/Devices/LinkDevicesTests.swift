@@ -500,6 +500,7 @@ struct LinkDevicesTests {
     let items = LinkSyncItems(
       join: { rig.join }, lists: { preconditionFailure("a contact asks for no list") },
       requests: requests(), leaver: rig.leaver,
+      closings: { preconditionFailure("a contact asks for no closing") },
       contacts: contacts)
     let device = OwnDeviceRecord(
       id: "d1", name: "Other", platform: "ios", main: main, linkOurDid: "o", linkPeerDid: "p")

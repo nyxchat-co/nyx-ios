@@ -187,6 +187,8 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// Whether a DID is the contact of a blocked direct chat. What such a contact sends that shows
   /// is dropped after it is opened (`dropsForBlock(_:)`). Nil in a test that blocks nobody.
   let isBlockedPeer: (@Sendable (String) async throws -> Bool)?
+  /// Takes a `closed` refusal of an AUTH.
+  let closedRefusal: any ClosedRefusal
 
   let newID: @Sendable () -> String
   /// A number in [0, 1) that spreads each reconnect wait (`ReconnectBackoff.nextDelay(random:)`).
@@ -324,6 +326,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     deviceEpoch: any DeviceEpochRepository,
     supersededState: any AccountSupersededRepository,
     buildNumber: Int64,
+    closedRefusal: any ClosedRefusal,
     ratchet: (any RatchetReceiving)? = nil,
     isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil
   ) {
@@ -335,7 +338,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
       ackTracker: ackTracker as any AckTracking, controlCorrelator: controlCorrelator,
       lockDeadlineCheck: lockDeadlineCheck, keyGate: keyGate, isInForeground: isInForeground,
       deviceEpoch: deviceEpoch, supersededState: supersededState, buildNumber: buildNumber,
-      ratchet: ratchet, isBlockedPeer: isBlockedPeer, clock: ContinuousClock(),
+      closedRefusal: closedRefusal, ratchet: ratchet, isBlockedPeer: isBlockedPeer, clock: ContinuousClock(),
       wallClock: SystemClock(), newID: WireLimits.newID,
       log: NyxLog(.websocket), inboundLog: NyxLog(.inbound),
       reconnectRandom: { .random(in: 0..<1) })
@@ -360,6 +363,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     deviceEpoch: (any DeviceEpochRepository)? = nil,
     supersededState: (any AccountSupersededRepository)? = nil,
     buildNumber: Int64 = 0,
+    closedRefusal: any ClosedRefusal = NoClosedRefusal(),
     inboundLimits: (frames: Int, chars: Int) = (
       AppConstants.WebSocket.maxInboundQueuedFrames, AppConstants.WebSocket.maxInboundQueuedChars
     ),
@@ -391,6 +395,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     self.deviceEpoch = deviceEpoch
     self.supersededState = supersededState
     self.buildNumber = buildNumber
+    self.closedRefusal = closedRefusal
     self.ratchet = ratchet
     self.isBlockedPeer = isBlockedPeer
     self.clock = clock

@@ -8,14 +8,16 @@ import NyxProtocol
 /// once `SyncApplier` has checked that their sender may send them: nyx-android's `LinkSyncItems`.
 /// Each goes to the code that owns it: the snapshot and the lists to the join, the device keys to
 /// the main device's book of lists, `ask` and `answer` to the root requests, `tokens` and `ring` to
-/// the hooks calls and payments fill, and `unlink` and `account-delete` to the device leaving its
-/// account. An item that is not the shape of its kind is dropped.
+/// the hooks calls and payments fill, `closings-want` to a linked device's closings, and `unlink`
+/// and `account-delete` to the device leaving its account. An item that is not the shape of its
+/// kind is dropped.
 public struct LinkSyncItems: Sendable {
   private let join: @Sendable () -> JoinAccountUseCase
   private let lists: @Sendable () -> OwnDeviceLists
   private let requests: RootRequests
   private let tokens: any DeviceTokenHooks
   private let leaver: any DeviceLeaver
+  private let closings: @Sendable () -> LinkedClosings
   private let deviceListed: @Sendable () async -> Void
   private let deviceReady: @Sendable (String) async -> Void
   private let left: @Sendable (String) async -> Void
@@ -27,6 +29,7 @@ public struct LinkSyncItems: Sendable {
     join: @escaping @Sendable () -> JoinAccountUseCase,
     lists: @escaping @Sendable () -> OwnDeviceLists, requests: RootRequests,
     tokens: any DeviceTokenHooks = NoDeviceTokenHooks(), leaver: any DeviceLeaver,
+    closings: @escaping @Sendable () -> LinkedClosings,
     deviceListed: @escaping @Sendable () async -> Void = {},
     deviceReady: @escaping @Sendable (String) async -> Void = { _ in },
     left: @escaping @Sendable (String) async -> Void = { _ in },
@@ -43,6 +46,7 @@ public struct LinkSyncItems: Sendable {
     self.requests = requests
     self.tokens = tokens
     self.leaver = leaver
+    self.closings = closings
   }
 
   public func take(_ item: SyncItem, from device: OwnDeviceRecord) async throws {
@@ -84,6 +88,8 @@ public struct LinkSyncItems: Sendable {
       await leaver.leave(notice: nil)
     case .left:
       await left(device.id)
+    case .closingsWant:
+      try await closings().answer(from: device)
     default:
       log.debug("A sync item with no owner dropped")
     }

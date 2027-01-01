@@ -35,6 +35,12 @@ protocol NaviaInterface: AnyObject, Sendable {
   func signDeviceList(rootDid: String, version: UInt32, devices: [ListedDevice]) async throws
     -> Data
 
+  /// The closing of `did` (navia's `docs/protocol.md`, 5.15), signed with its `#key-1`.
+  func signDidClosing(did: String) async throws -> Data
+
+  /// The DID that `blob` closes, once its signature verifies.
+  func verifyDidClosing(blob: Data) async throws -> String
+
   /// Packs `message` from `from` for the peer `to` as a sealed-sender forward for the peer's
   /// mediator: anoncrypted to the routing key in the peer's DID document, with the id the
   /// mediator's ACK or NACK names, and the service endpoint it is to be delivered to.
@@ -194,6 +200,14 @@ final class NaviaBinding: NaviaInterface, @unchecked Sendable {
     }
   }
 
+  func signDidClosing(did: String) async throws -> Data {
+    try await named { try await interface.signDidClosing(did: did) }
+  }
+
+  func verifyDidClosing(blob: Data) async throws -> String {
+    try await named { try await interface.verifyDidClosing(blob: blob) }
+  }
+
   /// The `dl` tag of the signed list `blob`: pure, it opens nothing.
   static func deviceListTag(_ blob: Data) throws -> String {
     do {
@@ -321,5 +335,14 @@ extension NaviaInterface {
     -> Data
   {
     throw NaviaFailureName(name: "SignDeviceListUnavailable")
+  }
+
+  /// A fake that models no DID keys has no closing to sign or read.
+  func signDidClosing(did: String) async throws -> Data {
+    throw NaviaFailureName(name: "DidClosingUnavailable")
+  }
+
+  func verifyDidClosing(blob: Data) async throws -> String {
+    throw NaviaFailureName(name: "DidClosingUnavailable")
   }
 }

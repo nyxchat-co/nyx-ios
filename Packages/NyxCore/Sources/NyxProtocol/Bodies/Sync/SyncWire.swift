@@ -31,13 +31,17 @@ public enum SyncKind: String, Sendable, Hashable, CaseIterable {
   case unlink
   case accountDelete = "account-delete"
   case left
+  case closingsWant = "closings-want"
+  case closings
 
   /// Which device may send an item of this kind. A receiver drops an item from any other.
   public var sender: SyncSender {
     switch self {
     case .sent, .read, .conv, .localDelete, .settings, .picture, .contact: .any
-    case .recv, .lists, .snapshot, .answer, .tokens, .ring, .unlink, .accountDelete: .main
-    case .deviceKeys, .ask, .left: .linked
+    case .recv, .lists, .snapshot, .answer, .tokens, .ring, .unlink, .accountDelete,
+      .closingsWant:
+      .main
+    case .deviceKeys, .ask, .left, .closings: .linked
     }
   }
 }
@@ -93,8 +97,8 @@ public struct SyncSettingsState: Sendable, Hashable {
 }
 
 /// One item of a `sync` body. The kinds linking owns (`contact`, `device-keys`, `lists`,
-/// `snapshot`, `ask`, `answer`, `tokens`, `ring`, `unlink`, `account-delete`, `left`) are kept as the
-/// object that came in, without its `t`.
+/// `snapshot`, `ask`, `answer`, `tokens`, `ring`, `unlink`, `account-delete`, `left`,
+/// `closings-want`, `closings`) are kept as the object that came in, without its `t`.
 public enum SyncItem: Sendable, Equatable {
   /// A message or control frame the sender wrote. `sentAt` is when a message left that device
   /// (epoch ms), where its clock started; nil where the item does not say.
@@ -235,7 +239,7 @@ public enum SyncItem: Sendable, Equatable {
     case .picture:
       return decodePicture(json)
     case .contact, .deviceKeys, .lists, .snapshot, .ask, .answer, .tokens, .ring, .unlink,
-      .accountDelete, .left:
+      .accountDelete, .left, .closingsWant, .closings:
       var body = JSONObject()
       for entry in json.entries where entry.name != fieldType {
         try? body.put(entry.name, entry.value)

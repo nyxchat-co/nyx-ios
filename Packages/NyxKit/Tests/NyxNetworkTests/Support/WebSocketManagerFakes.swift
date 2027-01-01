@@ -441,7 +441,8 @@ final class ManagerFixture: Sendable {
     buildNumber: Int64 = ManagerFixture.build,
     inboundLimits: (frames: Int, chars: Int)? = nil,
     ratchet: (any RatchetReceiving)? = nil,
-    isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil
+    isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil,
+    closedRefusal: any ClosedRefusal = NoClosedRefusal()
   ) -> WebSocketManager {
     let didStore = didStore
     let journal = journal
@@ -457,6 +458,7 @@ final class ManagerFixture: Sendable {
       ackTracker: ackTracker, controlCorrelator: correlator, lockDeadlineCheck: deadline,
       keyGate: keyGate, isInForeground: { [state] in state.withLock { $0.foreground } },
       deviceEpoch: deviceEpoch, supersededState: supersededState, buildNumber: buildNumber,
+      closedRefusal: closedRefusal,
       inboundLimits: inboundLimits
         ?? (
           AppConstants.WebSocket.maxInboundQueuedFrames,

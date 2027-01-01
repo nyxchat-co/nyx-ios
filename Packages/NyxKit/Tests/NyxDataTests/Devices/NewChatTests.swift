@@ -37,7 +37,7 @@ struct NewChatTests {
   ) -> DeviceMinter {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
       anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
   }
 
@@ -113,6 +113,28 @@ struct NewChatTests {
     try await minter.mintAll()
     #expect(transport.conversations == ["latest-new", "older-new"])
     #expect(try await minter.pending() == 0)
+  }
+
+  @Test("a DID is reported with its closing, and one that cannot be signed is not kept")
+  func reportedWithClosing() async throws {
+    try await linkTo(main: true)
+    try await chat("c1", at: 1)
+    try await chat("c2", at: 2)
+    let minter = DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(unsigned: ["did:mb:device-1"]),
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, pairIsMailbox: { _ in true })
+
+    #expect(try await minter.mintAll() == 1)
+
+    let reports = try await SyncStore(database: db.database).pending(deviceId: "d1")
+      .compactMap {
+        SyncItem.decode(try JSONObject(parsing: $0.body)).flatMap(LinkItems.deviceKeys(of:))
+      }
+    #expect(reports.map(\.did) == ["did:mb:device-2"])
+    #expect(reports.map(\.close) == [FakeCloser.closing("did:mb:device-2")])
+    #expect(try await db.deviceStore.thisDevices().map(\.deviceDid) == ["did:mb:device-2"])
   }
 
   @Test("the mark of a new chat goes once its DID is stored, and with the chat")
@@ -417,7 +439,7 @@ struct NewChatTests {
     try await markNew("new")
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: true), levelChosen: { true },
       pairIsMailbox: { $0 != "l-ours" })
 
@@ -438,7 +460,7 @@ struct NewChatTests {
     try await markNew("new")
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)

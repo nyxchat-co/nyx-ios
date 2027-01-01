@@ -129,6 +129,25 @@ struct KeyReportTests {
     #expect(reports.joined().utf8.count > LinkItems.reportBytes)
   }
 
+  @Test("a report of this device's closings waits as a report of its keys does")
+  func closings() async throws {
+    try await pair()
+    let outbox = outbox()
+    await outbox.queueLinking(
+      LinkItems.closings(DidClosings(account: nil, link: nil, rows: [Data([1])])), send: .later)
+
+    // Neither a sign-out nor a leave waits for it
+    #expect(await outbox.owedCount(deviceId: "d1") == 0)
+    await linkUp(outbox)
+    #expect(wire.sent.isEmpty)
+
+    clock.advance(by: hours(3))
+    await linkUp(outbox)
+
+    #expect(wire.sent.count == 1)
+    #expect(wire.sent.map(\.envelope).joined().utf8.count > LinkItems.reportBytes)
+  }
+
   @Test(
     "one report leaves a pair, and the next one only a gap later",
     arguments: [WireResult.acked, .refused, .unconfirmed])

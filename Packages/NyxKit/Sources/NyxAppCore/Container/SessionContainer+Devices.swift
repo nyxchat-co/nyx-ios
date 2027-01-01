@@ -41,7 +41,7 @@ extension SessionContainer {
     single {
       DeviceMinter(
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
-        directory: deviceDirectory, anonymity: app.maximumAnonymity,
+        directory: deviceDirectory, closer: app.closer, anonymity: app.maximumAnonymity,
         levelChosen: { [unowned self] in app.mediatorRouteStore.isLevelChosen },
         pairIsMailbox: { [unowned self] did in
           (try? await mailboxStore.get(did: did)) != nil
@@ -375,6 +375,15 @@ extension SessionContainer {
     }
   }
 
+  var linkedClosings: LinkedClosings {
+    single {
+      LinkedClosings(
+        store: deviceStore, queue: syncStore,
+        accountDid: { [unowned self] in try await accountStore.get()?.mediatorDid },
+        closer: app.closer, outbox: syncOutbox)
+    }
+  }
+
   var linkSyncItems: LinkSyncItems {
     single {
       LinkSyncItems(
@@ -383,6 +392,7 @@ extension SessionContainer {
         tokens: DeviceGifts(
           store: deviceStore, takeTokens: { [unowned self] in try await pay.engine.take($0) }),
         leaver: accountLeaver,
+        closings: { [unowned self] in linkedClosings },
         deviceListed: { [unowned self] in
           await ringTokenSync.give()
           await pay.engine.giveToDevices()

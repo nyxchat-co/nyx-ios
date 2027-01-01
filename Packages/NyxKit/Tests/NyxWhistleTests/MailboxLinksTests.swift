@@ -6,6 +6,7 @@ import NyxProtocol
 import NyxTestSupport
 import NyxTor
 import Testing
+import os
 
 @testable import NyxNavia
 @testable import NyxWhistle
@@ -31,14 +32,17 @@ struct MailboxLinksTests {
   let registry = FakeMailboxRegistry(dids: [Self.did, Self.didB])
   let links: MailboxLinks
 
-  init(funding: (any PayFunding)? = nil, maximum: Bool = true) {
+  init(
+    funding: (any PayFunding)? = nil, maximum: Bool = true,
+    closedRefusal: any ClosedRefusal = NoClosedRefusal()
+  ) {
     sockets.greet(with: ScriptedSockets.hello(box: Self.box))
     links = MailboxLinks(
       tor: tor, bridges: { TorBridgeChoice() }, sockets: sockets, pow: pow, navia: navia,
       deliveries: deliveries, visibility: visibility, registry: { [registry] in registry },
       receipts: RecordingDeliveredReceiptQueue(), payFunding: { funding },
       mediatorDID: Self.mediator, clock: clock, wallClock: clocks, randomUnit: { 0.5 },
-      log: RecordingLogSink().log(.whistles), maximum: { maximum })
+      log: RecordingLogSink().log(.whistles), maximum: { maximum }, closedRefusal: closedRefusal)
   }
 
   /// The AUTH the first socket was written with.
@@ -66,6 +70,31 @@ struct MailboxLinksTests {
   }
 
   // MARK: The AUTH
+
+  private final class RecordingRefusal: ClosedRefusal {
+    private let seen = OSAllocatedUnfairLock(initialState: [(did: String, closing: Data)]())
+
+    var taken: [(did: String, closing: Data)] { seen.withLock { $0 } }
+
+    func take(did: String, closing: Data) async {
+      seen.withLock { $0.append((did, closing)) }
+    }
+  }
+
+  @Test("a mailbox AUTH answered with a closing hands it on with the mailbox's DID")
+  func closedRefusal() async throws {
+    let refusals = RecordingRefusal()
+    let rig = Self(closedRefusal: refusals)
+    rig.dial()
+    _ = try await rig.auth()
+
+    rig.sockets.sockets[0].push(
+      #"{"type":"\#(MediatorDirectFrame.typeClosed)","closing":"bWluZQ"}"#)
+
+    #expect(await waitUntil { !refusals.taken.isEmpty })
+    #expect(refusals.taken.map(\.did) == [Self.did])
+    #expect(refusals.taken.map(\.closing) == [Data("mine".utf8)])
+  }
 
   @Test(
     "the AUTH claims the mailbox class, carries gen only for a restored mailbox and no device epoch",

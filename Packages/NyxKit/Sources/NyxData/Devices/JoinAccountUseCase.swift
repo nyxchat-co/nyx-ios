@@ -16,6 +16,9 @@ import NyxProtocol
 /// none by themselves. A device whose link pair is no mailbox, as one linked below Maximum and
 /// raised later, makes none there: its pair is on the main connection, and a mailbox made beside it
 /// would be tied to the account.
+///
+/// Each DID is reported with its closing (`Closer`), without which the main device cannot cut it
+/// off.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
   static let chatsAtMaximum = 1
@@ -29,6 +32,7 @@ public struct DeviceMinter: Sendable {
   private let store: DeviceStore
   private let outbox: SyncOutbox
   private let directory: DeviceDirectory
+  private let closer: any Closer
   /// Read before each DID: the level can reach Maximum while a pass runs.
   private let anonymity: any MaximumAnonymityRepository
   /// Whether the person or the main device has chosen a level: until then none is below Maximum.
@@ -40,7 +44,7 @@ public struct DeviceMinter: Sendable {
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
-    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository,
+    directory: DeviceDirectory, closer: any Closer, anonymity: any MaximumAnonymityRepository,
     levelChosen: @escaping @Sendable () -> Bool,
     pairIsMailbox: @escaping @Sendable (String) async -> Bool
   ) {
@@ -48,6 +52,7 @@ public struct DeviceMinter: Sendable {
     self.levelChosen = levelChosen
     self.pairIsMailbox = pairIsMailbox
     self.directory = directory
+    self.closer = closer
     self.roots = roots
     self.transport = transport
     self.store = store
@@ -112,6 +117,9 @@ public struct DeviceMinter: Sendable {
       var identity = bundles.first?.bundle.ik
       if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
       guard let ik = identity else { continue }
+      // A main device that cuts this one off lists no DID without its closing: one that was not
+      // signed is made again later
+      guard let close = try await closer.sign(did) else { continue }
       let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
         Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
       }
@@ -120,7 +128,7 @@ public struct DeviceMinter: Sendable {
           root: chat.root, did: did, ik: ik,
           bundles: part.map {
             DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
-          })
+          }, close: close)
       }
       try await outbox.keep(
         DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),

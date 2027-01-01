@@ -841,7 +841,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       return nil
     }
     // A report of this device's keys waits for its own time, and a sign-out does not wait for it
-    return owed.filter { $0.kind != SyncKind.deviceKeys.rawValue }.count
+    return owed.filter { !Self.isReport($0.kind) }.count
   }
 
   /// The erase of the phone: what is kept in memory of the account's chats and devices.
@@ -1080,7 +1080,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         guard await routes.isIsolated(our), try await gapPassed(our) else { continue }
         var since: Int64?
         for row in try await store.pending(deviceId: device.id, conversationId: nil)
-        where row.kind == SyncKind.deviceKeys.rawValue {
+        where Self.isReport(row.kind) {
           since = min(since ?? .max, try await releaseTime(of: row))
         }
         guard let since else { continue }
@@ -1267,12 +1267,12 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         group =
           (try? await store.pending(deviceId: device.id, conversationId: conversation)) ?? []
       }
-      group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report }
+      group = group.filter { !Self.isReport($0.kind) || $0.id == report }
       // The report was picked by its own time: a clock set back would otherwise hold it for good
       if case .mailbox(_, let authenticatedAt, _) = allowed {
         group = group.filter { $0.id == report || $0.queuedAt <= authenticatedAt }
       }
-      group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report }
+      group = group.filter { !Self.isReport($0.kind) || $0.id == report }
       if group.isEmpty { continue }
       let outcome = await NoMailboxDial.$active.withValue(!dial) {
         await send(group, from: route.our, to: route.peer)
@@ -1293,7 +1293,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       did.utf8.elementsEqual(our.utf8)
     else { return nil }
     var rows = (try? await store.pending(deviceId: device.id, conversationId: nil)) ?? []
-    rows = rows.filter { $0.kind == SyncKind.deviceKeys.rawValue }
+    rows = rows.filter { Self.isReport($0.kind) }
     if !swept, !(await isLate(rows, on: our)) { return nil }
     return await dueReport(among: rows, on: our, by: authenticatedAt)
   }
@@ -1318,9 +1318,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// Whether a queued row of `kind` names this device's DIDs: a report of its keys or of their
+  /// closings.
+  private static func isReport(_ kind: String) -> Bool {
+    SyncKind(rawValue: kind).map(LinkItems.isReport) == true
+  }
+
   /// Whether `row` is a report that keeps a time of its own.
   private func isTimed(_ row: SyncOutboxRecord) async -> Bool {
-    guard row.kind == SyncKind.deviceKeys.rawValue,
+    guard Self.isReport(row.kind),
       let body = try? JSONObject(parsing: row.body)
     else { return false }
     if body.has(Self.keptReportAt) { return true }
@@ -1486,9 +1492,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       var bytes = row.body.utf8.count
       // A report's time stays on this phone. One that keeps the rules of a mailbox is filled to one
       // size: its own would tell how many members a group has
-      if case .linking(.deviceKeys, var report) = item {
+      if case .linking(let kind, var report) = item, LinkItems.isReport(kind) {
         report.remove(Self.keptReportAt)
-        item = .linking(.deviceKeys, report)
+        item = .linking(kind, report)
         if await isTimed(row) {
           item = LinkItems.filled(item)
           bytes = LinkItems.reportBytes
@@ -1515,7 +1521,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
       // It left, or may have: the next report of this pair waits
       if [.acked, .refused, .unconfirmed].contains(result),
-        frame.items.contains(where: { $0.kind == .deviceKeys })
+        frame.items.contains(where: { LinkItems.isReport($0.kind) })
       {
         await startGap(ourDid)
       }

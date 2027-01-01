@@ -167,6 +167,9 @@ public struct MediatorAuthenticator: Sendable {
   /// pack, and the check is made again after it, as the search takes seconds; no counter is a
   /// failed AUTH.
   ///
+  /// `onAuthSending` is called right before the AUTH is written: what the mediator answers it with
+  /// can arrive before the write returns.
+  ///
   /// - Returns: `.acked`; `.timedOut` when no hello or no ACK came in time; `.notConnected` when
   ///   the connection was replaced or locked meanwhile, or the socket refused the frame (closing,
   ///   or its queue full); `.failed` when the AUTH could not be packed, the socket dropped while
@@ -181,7 +184,8 @@ public struct MediatorAuthenticator: Sendable {
     isCurrent: @Sendable () -> Bool,
     helloTimeout: Duration = AppConstants.Mediator.helloTimeout,
     timeout: Duration = AppConstants.Mediator.authAckTimeout,
-    onionProof: (@Sendable (_ challenge: String) async -> UInt64?)? = nil
+    onionProof: (@Sendable (_ challenge: String) async -> UInt64?)? = nil,
+    onAuthSending: @Sendable () -> Void = {}
   ) async throws -> AckResult {
     guard
       let challenge = try await withTimeoutOrNil(
@@ -229,6 +233,7 @@ public struct MediatorAuthenticator: Sendable {
     } catch {
       return .failed(reason: error.message)
     }
+    onAuthSending()
     guard socket.send(packed) else {
       log.warning("Socket refused the AUTH (closing or queue full)")
       return .notConnected

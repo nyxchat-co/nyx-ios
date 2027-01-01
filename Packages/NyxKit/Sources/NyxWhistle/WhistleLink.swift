@@ -155,6 +155,9 @@ final class WhistleLink: Sendable {
   private let requestTor: @Sendable () -> Void
   private let onAuthenticated: @Sendable (String) async throws -> Void
   private let onDrained: @Sendable (WhistleLink) -> Void
+  /// The mediator answered this link's AUTH with a closing (navia's `docs/protocol.md`, 5.2); only
+  /// a mailbox of a linked device has one.
+  private let onClosedRefusal: @Sendable (Data) -> Void
   private let mediatorDID: String
   private let clock: any Clock<Duration>
   private let wallClock: any NyxClock
@@ -214,6 +217,7 @@ final class WhistleLink: Sendable {
     requestTor: @escaping @Sendable () -> Void,
     onAuthenticated: @escaping @Sendable (String) async throws -> Void,
     onDrained: @escaping @Sendable (WhistleLink) -> Void,
+    onClosedRefusal: @escaping @Sendable (Data) -> Void = { _ in },
     clock: any Clock<Duration>,
     wallClock: any NyxClock,
     restoreCount: @escaping @Sendable () async -> Int? = { nil },
@@ -236,6 +240,7 @@ final class WhistleLink: Sendable {
     self.requestTor = requestTor
     self.onAuthenticated = onAuthenticated
     self.onDrained = onDrained
+    self.onClosedRefusal = onClosedRefusal
     self.clock = clock
     self.wallClock = wallClock
     self.restoreCount = restoreCount
@@ -870,6 +875,11 @@ final class WhistleLink: Sendable {
           if text == Self.powRequired {
             try? await navia.setLinkEstablished(whistleDid, kind: kind, established: false)
             outcome = .powRequired
+            break loop
+          }
+          if let closing = MediatorDirectFrame.closingOf(text) {
+            onClosedRefusal(closing)
+            outcome = .failed
             break loop
           }
         }

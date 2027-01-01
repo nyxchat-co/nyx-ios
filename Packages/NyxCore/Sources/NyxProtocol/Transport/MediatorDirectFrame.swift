@@ -1,3 +1,6 @@
+import Foundation
+import NyxFoundation
+
 /// Pure parsing of the bodies of the mediator's direct frames, the control plane's part of
 /// `docs/protocols/whistles.md`, "Transport: one socket over Tor per whistle": the session in the
 /// ACK of the connection AUTH, the NACK, and the `request_id` of a content reply. The port of
@@ -42,6 +45,14 @@ public enum MediatorDirectFrame {
 
   /// The longest frame read as a hello: the real one is under 100 characters.
   private static let maxHelloFrameLength = 1024
+
+  /// The type of the mediator's plaintext answer to the AUTH of a closed DID (navia's
+  /// `docs/protocol.md`, 5.2).
+  public static let typeClosed = "https://didcomm.org/navia/1.0/closed"
+
+  /// The longest frame read as a `closed` refusal: a closing of a DID of 1000 bytes is 1428
+  /// characters.
+  private static let maxClosedFrameLength = 2048
 
   /// The largest `min_client` the wire carries: a `u32`.
   private static let maxMinClient: Int64 = 0xFFFF_FFFF
@@ -149,6 +160,18 @@ public enum MediatorDirectFrame {
       box = Int(bits)
     }
     return PowOffer(alg: alg, bitsKnown: Int(known), bitsNew: Int(new), bitsBox: box)
+  }
+
+  /// The closing of `frame`, the mediator's plaintext answer to the AUTH of a closed DID
+  /// (`{"type": typeClosed, "closing": "<b64url>"}`), or nil when `frame` is not one. Anybody who
+  /// reaches the mediator can write such a frame: it says something only once the closing verifies
+  /// for our own DID.
+  public static func closingOf(_ frame: String) -> Data? {
+    guard frame.utf16.count <= maxClosedFrameLength, let fields = objectOf(frame),
+      case .string(let type) = fields.opt(fieldType), type.utf8.elementsEqual(typeClosed.utf8),
+      case .string(let closing) = fields.opt("closing")
+    else { return nil }
+    return Base64Url.decode(closing)
   }
 
   private static func isBase64URL(_ unit: UInt16) -> Bool {
