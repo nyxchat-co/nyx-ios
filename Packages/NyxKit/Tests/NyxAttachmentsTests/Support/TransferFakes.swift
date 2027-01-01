@@ -60,29 +60,50 @@ final class TransferTestDatabase: Sendable {
     try? database.close()
   }
 
-  func transferStore() -> TransferStore {
+  func transferStore(atMaximum: @escaping @Sendable () -> Bool = { false }) -> TransferStore {
     TransferStore(
       attachmentStore: attachments, messageStore: messages,
       mailboxStore: MailboxStore(database: database),
-      deviceStore: DeviceStore(database: database), transaction: transaction)
+      deviceStore: DeviceStore(database: database), transaction: transaction,
+      atMaximum: { atMaximum() })
   }
 
-  /// Makes this a linked device whose chat `conversationId` is on a mailbox of its own.
-  func linkOnMailbox(_ conversationId: String) async throws {
+  /// Stores the chat of the tests with its two participants, ours under the DID the main device
+  /// has there.
+  func insertChatWithParticipants() async throws {
+    var chat = testConversation()
+    chat.participants = ConversationMapper.serializeParticipants(
+      [("did:peer:2.Ez6LSour", true), (testPeerDID, false)].map { did, ours in
+        Participant(
+          userId: did, displayName: "", avatarUrl: nil, role: .member, joinedAt: 0,
+          isCurrentUser: ours)
+      })
+    try await conversations.insertConversation(chat)
+  }
+
+  /// Makes this a linked device, with no DID of its own in any chat yet.
+  func linkDevice() async throws {
     try await DeviceStore(database: database).putOwnDevice(
       OwnDeviceRecord(
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "ours",
         linkPeerDid: "peer"))
+  }
+
+  /// Makes this a linked device whose chat `conversationId` is on a mailbox of its own.
+  func linkOnMailbox(_ conversationId: String) async throws {
+    try await linkDevice()
     let mailboxes = MailboxStore(database: database)
     try await mailboxes.insert(
       MailboxRecord(did: "did:peer:2.EzSeat", wakeKey: Data(repeating: 1, count: 32)))
     try await mailboxes.bind(did: "did:peer:2.EzSeat", conversation: conversationId)
   }
 
-  func downloadStore() -> DownloadStore {
-    DownloadStore(
+  func downloadStore(atMaximum: @escaping @Sendable () -> Bool = { false }) -> DownloadStore {
+    let store = transferStore(atMaximum: atMaximum)
+    return DownloadStore(
       attachmentStore: attachments, messageStore: messages, conversationStore: conversations,
-      transaction: transaction)
+      mailboxStore: MailboxStore(database: database), transaction: transaction,
+      waitsForOwnDid: { try await store.waitsForOwnDid(conversation: $0) })
   }
 
   /// The row of `id`; fails the test when there is none.

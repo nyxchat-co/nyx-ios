@@ -551,7 +551,10 @@ public final class SessionContainer: Sendable {
     single {
       DownloadStore(
         attachmentStore: attachmentStore, messageStore: messageStore,
-        conversationStore: conversationStore, mailboxStore: mailboxStore, transaction: transaction)
+        conversationStore: conversationStore, mailboxStore: mailboxStore, transaction: transaction,
+        waitsForOwnDid: { [unowned self] in
+          try await transferStore.waitsForOwnDid(conversation: $0)
+        })
     }
   }
   var itemPreparer: ItemPreparer {

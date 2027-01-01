@@ -213,6 +213,7 @@ extension AppContainer {
         exports: exportDirectory, sources: attachmentSources, failures: transferFailures,
         session: appLockObserver, webSocketRepository: webSocketRepository,
         foregroundStarts: platform.visibility,
+        levels: maximumAnonymity.observe(),
         whistleTransfers: { [unowned self] in whistleTransfers },
         whistleLanes: { [unowned self] in whistleBlobLanes })
     }

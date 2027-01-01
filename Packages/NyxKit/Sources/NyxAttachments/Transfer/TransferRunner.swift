@@ -840,6 +840,12 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       // A long upload can outlast the link, which closes when idle: it is brought up again first
       if !(await linkReady(conversationId)) { return .end(.waitForConnection) }
       try Task.checkCancellation()
+      // Asked now: a chat that waits for a DID of this device says nothing of its files, and one
+      // that got its mailbox while this pass ran names no object the account was granted
+      if try await store().waitsForOwnDid(conversation: conversationId) {
+        return .end(.waitForConnection)
+      }
+      if lane == .whistle, try await store().holdsAccountBlobs(messageId) { return .done }
       let sent = try await dispatch().dispatchUploaded(messageId)
       usedNetwork()
       if let status = sent?.status, status != .sending {

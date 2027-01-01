@@ -489,7 +489,8 @@ extension AutoDownloads {
       for messageId in state.withLock({ $0.pending.ids }) {
         try Task.checkCancellation()
         let origin = try await store.origin(messageId)
-        var open = false
+        // A chat that waits for a DID of this device is looked at again: a lowered level ends that
+        var open = origin?.waits == true
         // A whistle thread's items wait for a tap, whatever their state
         if let origin, origin.lane != .whistle {
           for item in try await store.items(messageId) {

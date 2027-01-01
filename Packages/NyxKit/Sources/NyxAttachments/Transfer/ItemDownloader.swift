@@ -178,13 +178,17 @@ public final class ItemDownloader: Sendable {
     guard let origin = try await store.origin(item.messageId) else { return .gone }
     // A whistle thread's blob is fetched by its own lane, over the account's link and Tor, never
     // the main account's
-    let lane: DownloadLane
+    let lane: DownloadLane?
     if origin.lane == .whistle {
-      guard let whistle = try await whistleLanes.laneOf(conversationId: item.conversationId) else {
+      if let whistle = try await whistleLanes.laneOf(conversationId: item.conversationId) {
+        lane = DownloadLane(grants: whistle.grants, downloads: whistle.downloads)
+      } else if origin.waits {
+        // A chat waiting for a DID of this device: nothing is asked for it
+        lane = nil
+      } else {
         log.warning("Item's whistle thread has no blob lane; not downloaded")
         return try await stop(item)
       }
-      lane = DownloadLane(grants: whistle.grants, downloads: whistle.downloads)
     } else {
       lane = DownloadLane(grants: grants, downloads: downloads)
     }
@@ -201,6 +205,7 @@ public final class ItemDownloader: Sendable {
       let heldFile = try files.fileFor(heldName)
       if Self.isFile(heldFile) { return try await copy(named, heldFile) }
     }
+    guard let lane else { return .waitForConnection }
     return try await fetch(lane, named)
   }
 

@@ -72,8 +72,8 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
 
   public init(
     attachmentStore: AttachmentStore, messageStore: MessageStore, mailboxStore: MailboxStore? = nil,
-    deviceStore: DeviceStore? = nil, transaction: any DatabaseTransactionRunner,
-    clock: any NyxClock = SystemClock(), atMaximum: @escaping @Sendable () async -> Bool = { false }
+    deviceStore: DeviceStore?, transaction: any DatabaseTransactionRunner,
+    clock: any NyxClock = SystemClock(), atMaximum: @escaping @Sendable () async -> Bool
   ) {
     self.atMaximum = atMaximum
     self.attachmentStore = attachmentStore
@@ -172,10 +172,20 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
   /// The lane `messageId` is in: its conversation's.
   public func laneOf(_ messageId: String) async throws -> TransferLane {
     var mailbox = false
-    if let mailboxStore, let message = try await messageStore.getMessageById(messageId) {
-      mailbox = try await mailboxStore.runsOnMailbox(conversation: message.conversationId)
+    if let message = try await messageStore.getMessageById(messageId) {
+      mailbox = try await mailboxStore?.runsOnMailbox(conversation: message.conversationId) ?? false
+      if !mailbox { mailbox = try await waitsForOwnDid(conversation: message.conversationId) }
     }
     return TransferLane.of(try await conversationTypeOf(messageId), mailbox: mailbox)
+  }
+
+  /// Whether `conversationId` is a chat of this linked device that has no DID of its own there yet,
+  /// at Maximum. The account moves no file of such a chat, since each one would tie the account to
+  /// a chat on a mailbox: it is kept with the mailbox chats, where it asks for nothing and waits
+  /// for its own DID. Below Maximum, and on the main device, no chat waits.
+  public func waitsForOwnDid(conversation conversationId: String) async throws -> Bool {
+    guard await atMaximum(), let deviceStore else { return false }
+    return try await deviceStore.chatWithoutDevice(conversation: conversationId) != nil
   }
 
   /// The blobs of `messageId` the account its chat runs on may ask the mediator to delete

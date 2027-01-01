@@ -141,6 +141,10 @@ public final class ItemUploader: Sendable {
     let lane: UploadLane
     if try await store.laneOf(item.messageId) == .whistle {
       guard let whistle = try await whistleLanes.laneOf(conversationId: item.conversationId) else {
+        // A chat waiting for a DID of this device: nothing is asked for it
+        if try await store.waitsForOwnDid(conversation: item.conversationId) {
+          return .waitForConnection
+        }
         log.warning("Item's whistle thread has no blob lane; not uploaded")
         return .failed(.notAccepted)
       }

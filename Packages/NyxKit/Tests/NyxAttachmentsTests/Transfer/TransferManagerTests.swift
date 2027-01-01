@@ -183,10 +183,12 @@ final class TransferManagerTests: Sendable {
   func manager(
     _ runner: TransferRunner? = nil, files: AttachmentFileStore? = nil,
     sources: (any AttachmentSources)? = nil,
-    runnerFactory: (@Sendable () throws -> TransferRunner)? = nil
+    runnerFactory: (@Sendable () throws -> TransferRunner)? = nil,
+    store storeGiven: TransferStore? = nil,
+    levels: AsyncStream<Bool> = AsyncStream { $0.finish() }
   ) -> TransferManager {
     let runner = runner ?? self.runner()
-    let store = store
+    let store = storeGiven ?? self.store
     let downloadStore = downloadStore
     let autoDownloads = autoDownloads
     let grants = grants
@@ -203,7 +205,7 @@ final class TransferManagerTests: Sendable {
       exports: exports, sources: sources ?? self.sources, failures: failures, session: session,
       triggers: triggers.stream(), clock: { clock.withLock { $0 } },
       visible: { visible.withLock { $0 } }, connected: { webSocket.isConnected },
-      watchdogClock: watchdogClock, whistleTransfers: { whistleTransfers },
+      watchdogClock: watchdogClock, levels: levels, whistleTransfers: { whistleTransfers },
       whistleLanes: { lanes })
     managers.withLock { $0.append(manager) }
     return manager
