@@ -466,5 +466,23 @@
       "sr-Latn": "Upravljaj pretplatom",
       "zh-Hans": "管理订阅"
     }
+  },
+  "subscription_lifetime_still_renews": {
+    "comment": "iOS wording: the subscription is cancelled in the App Store.",
+    "text": {
+      "ar": "لديك وصول مدى الحياة. لا يزال اشتراكك يتجدد: ألغه في App Store.",
+      "de": "Du hast lebenslangen Zugang. Dein Abo verlängert sich weiterhin: Kündige es im App Store.",
+      "en": "You have lifetime access. Your subscription still renews: cancel it in the App Store.",
+      "es": "Tienes acceso de por vida. Tu suscripción sigue renovándose: cancélala en la App Store.",
+      "fa": "دسترسی مادام‌العمر دارید. اشتراک شما همچنان تمدید می‌شود: آن را در App Store لغو کنید.",
+      "fr": "Vous avez un accès à vie. Votre abonnement continue de se renouveler : résiliez-le dans l'App Store.",
+      "it": "Hai l’accesso a vita. Il tuo abbonamento continua a rinnovarsi: annullalo nell'App Store.",
+      "ja": "永久アクセスがあります。サブスクリプションは引き続き更新されます。App Store で解約してください。",
+      "ko": "평생 이용할 수 있습니다. 구독은 계속 갱신되니 App Store에서 해지하세요.",
+      "pt": "Você tem acesso vitalício. Sua assinatura continua sendo renovada: cancele-a na App Store.",
+      "ru": "У вас пожизненный доступ. Подписка по-прежнему продлевается: отмените её в App Store.",
+      "sr-Latn": "Imate doživotan pristup. Pretplata se i dalje obnavlja: otkažite je u App Store-u.",
+      "zh-Hans": "你已拥有终身访问权限。订阅仍会续订：请在 App Store 中取消。"
+    }
   }
 }

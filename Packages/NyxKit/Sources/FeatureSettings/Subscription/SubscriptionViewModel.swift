@@ -247,6 +247,14 @@ public final class SubscriptionViewModel: BaseViewModel {
     }
   }
 
+  /// The App Store's own sheet for an offer code; a plan it gave is read when the session has it.
+  public func onRedeemStoreCode() {
+    run { [self] in
+      await service.redeemStoreCode()
+      await reload()
+    }
+  }
+
   public func onAnswerDismissed() {
     if state.answer == .changesLater { state.isDone = true }
     state.answer = nil

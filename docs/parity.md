@@ -6931,6 +6931,16 @@ shows a nickname where there is one, where Android shows the name from the group
   `DeleteAccountUseCase` once the mediator is reached and before the first `account-close` page,
   for at most 10 s; the delete screen lists the groups with the next admin.
 
+## Lifetime from the App Store
+
+- **iOS only.** `com.nyx.nyxchat.lifetime` is a non-consumable given with an offer code and never sold: it is in
+  `StoreProducts.entitling`, not in the plans `offers()` lists. Settings, Subscription and the paywall have "Redeem App
+  Store code", which shows Apple's own sheet while the app is unlocked; a linked device and a Lifetime holder have no row.
+  Android has no such product: its lifetime is a code of ours.
+- **On both apps.** Lifetime held beside a store plan that still renews says to cancel that one in its store
+  (`SubscriptionStatus.lifetimeBeside`). iOS shows Lifetime once the App Store's Lifetime is held and the plan no longer
+  renews; Android, and iOS with a lifetime code of ours, show the plan until it ends.
+
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:
