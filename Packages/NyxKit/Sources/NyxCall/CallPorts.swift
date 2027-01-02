@@ -164,6 +164,8 @@ public enum CallSystemEvent: Sendable, Equatable {
   case mute(UUID, Bool)
   /// The system activated or deactivated the audio session: media may start or must stop.
   case audioSession(active: Bool)
+  /// The system would not take the call this device started: it has no audio session for it.
+  case startRefused(UUID)
   /// The system dropped every call it knew: the call in progress is over.
   case reset
 }

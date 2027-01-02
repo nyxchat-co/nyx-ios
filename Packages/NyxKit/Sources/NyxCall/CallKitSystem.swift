@@ -214,10 +214,16 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
         where error.code == .maximumCallGroupsReached && attempt < Self.startAttempts
       {
         try? await Task.sleep(for: .milliseconds(100))
+      } catch CXErrorCodeRequestTransactionError.callUUIDAlreadyExists {
+        // The system has the call
+        return
       } catch {
         log.warning(
           "Outgoing call not started on the system: \(errorTypeName(error)) \((error as NSError).code)"
         )
+        outgoing.withLock { _ = $0.remove(uuid) }
+        forgetLoudspeaker(uuid)
+        sink.yield(.startRefused(uuid))
         return
       }
     }

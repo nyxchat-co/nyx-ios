@@ -254,6 +254,32 @@ struct CallMachineTests {
     #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
   }
 
+  @Test(
+    "a call the system will not start ends as unavailable, telling only who was told of it",
+    arguments: [CallPhase.preparing, .offered, .accepting])
+  func systemRefusesTheCall(at phase: CallPhase) {
+    var rig = Rig()
+    if phase == .accepting {
+      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+      rig.send(.accept(media: [.audio]))
+    } else {
+      var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+      if phase == .offered {
+        fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+        rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+      }
+    }
+    #expect(rig.phase == phase)
+
+    let fx = rig.send(.systemRefused)
+
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.failure == .unavailable)
+    let told: [CallSignal.Payload] = phase == .offered ? [.end(.failed)] : []
+    #expect(Self.sentSignals(fx).map(\.payload) == told)
+    #expect(rig.send(.systemRefused).isEmpty)
+  }
+
   /// CallKit's reset, and an end the system makes on its own, such as a phone call taken over ours.
   @Test(
     "the system ending a call that is on releases the media and tells the peer",

@@ -190,6 +190,7 @@ public struct CallMachine: Sendable {
     case .decline: decline(now, &effects)
     case .hangUp: hangUp(now, &effects)
     case .systemEnded: systemEnded(now, &effects)
+    case .systemRefused: systemRefused(now, &effects)
     case .endAndAnswerWaiting(let callID): endAndAnswerWaiting(callID, now, &effects)
     case .declineWaiting: declineWaiting(now, &effects)
     case .declinedElsewhere(let callID, let conversationID):
@@ -469,6 +470,14 @@ public struct CallMachine: Sendable {
     default:
       hangUp(now, &fx)
     }
+  }
+
+  /// A caller that was never answered, and a callee no offer went to, are told nothing.
+  private mutating func systemRefused(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard state.isNonTerminal else { return }
+    state.failure = .unavailable
+    let tells = state.direction == .incoming || offerMayBeQueued
+    end(.failed, reason: .failed, send: tells ? .failed : nil, now, &fx)
   }
 
   private mutating func hangUp(_ now: Int64, _ fx: inout [CallEffect]) {

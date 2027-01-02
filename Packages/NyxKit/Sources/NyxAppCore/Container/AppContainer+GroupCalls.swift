@@ -338,6 +338,7 @@ extension AppContainer {
             // The end goes out to the group, and the events of the next call do not wait for it
             Task { await manager.systemEnded(uuid) }
           case .mute(let uuid, let muted): await manager.systemMuted(uuid, muted)
+          case .startRefused(let uuid): Task { await manager.systemRefused(uuid) }
           case .reset:
             await answer.cancel()
             Task { await groupCallsService.hangUp() }
