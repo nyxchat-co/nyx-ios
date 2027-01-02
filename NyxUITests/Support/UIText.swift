@@ -29,6 +29,14 @@ enum UIText {
   /// `pin_setup_confirm_instruction`
   static let pinSetupConfirm = "Confirm PIN"
 
+  // Privacy level
+  /// `privacy_setup_title`
+  static let privacySetupTitle = "Choose your privacy level"
+  /// `privacy_level_standard`
+  static let privacyLevelStandard = "Standard"
+  /// `privacy_setup_continue`
+  static let privacySetupContinue = "Continue"
+
   // Appearance
   /// `appearance_setup_continue`
   static let appearanceContinue = "Continue"
