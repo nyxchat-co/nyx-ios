@@ -69,13 +69,15 @@ public final class Localizer: Observable, Sendable {
       return defaults.string(forKey: Self.languageKey).flatMap(AppLanguage.init(rawValue:))
     }
     set {
-      registrar.withMutation(of: self, keyPath: \.preferredLanguage) {
-        if let newValue {
-          defaults.set(newValue.rawValue, forKey: Self.languageKey)
-        } else {
-          defaults.removeObject(forKey: Self.languageKey)
-        }
+      // Stored before observers are told. They are told before the mutation runs, and a view drawn
+      // on the main thread while a write from another thread is still under way would read the old
+      // language and hear of no further change.
+      if let newValue {
+        defaults.set(newValue.rawValue, forKey: Self.languageKey)
+      } else {
+        defaults.removeObject(forKey: Self.languageKey)
       }
+      registrar.withMutation(of: self, keyPath: \.preferredLanguage) {}
     }
   }
 
