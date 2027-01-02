@@ -752,8 +752,14 @@ public actor NaviaManager {
   /// Runs `body`, an operation, as Android's `withContext(ioDispatcher)` runs one: a task
   /// cancelled before it starts gets `CancellationError` without calling Navia, and a task
   /// cancelled while it runs gets it once `body` returns.
+  ///
+  /// The instance open as the operation starts is held until the operation is back on the queue. A
+  /// call that keeps its instance in no local lets go of it as Navia returns, still off the queue,
+  /// so a close that ran meanwhile would end it there.
   func withPromptCancellation<T>(_ body: () async throws -> T) async throws -> T {
     try Task.checkCancellation()
+    let held = naviaInterface
+    defer { withExtendedLifetime(held) {} }
     let result = try await body()
     try Task.checkCancellation()
     return result
