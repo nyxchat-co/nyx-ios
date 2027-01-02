@@ -546,4 +546,24 @@ struct NaviaManagerTests {
     expectThreading()
     #expect(navia.liveCount == 0)
   }
+
+  @Test("a close that overtakes the call that opened Navia releases it on the manager's queue")
+  func closeDuringTheCallThatOpens() async throws {
+    // Given - a lazy read opens Navia itself, and is inside it
+    let manager = manager()
+    let gate = TestGate()
+    navia.setBehaviour("get", parked(at: gate))
+    let caller = Task { try await manager.get(category: "c", key: "k") }
+    #expect(await waitUntil { navia.callNames.last == "get" }, "the read never reached Navia")
+
+    // When
+    await manager.close()
+    gate.open()
+    _ = try await caller.value
+
+    // Then
+    #expect(await waitUntil { navia.callNames.last == FakeNavia.release })
+    expectThreading()
+    #expect(navia.liveCount == 0)
+  }
 }
