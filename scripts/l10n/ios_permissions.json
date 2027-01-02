@@ -3,7 +3,7 @@
     "ar": "يستخدم Nyx الكاميرا لالتقاط الصور ومقاطع الفيديو التي ترسلها، ولمسح رموز QR لجهات الاتصال، ولعرض الفيديو الخاص بك في المكالمات. تبقى داخل Nyx وتُرسل دون موقعها أو تفاصيل الكاميرا.",
     "de": "Nyx verwendet die Kamera, um Fotos und Videos aufzunehmen, die du sendest, um QR-Codes von Kontakten zu scannen und um in Anrufen dein Video zu zeigen. Sie bleiben in Nyx und werden ohne Standort- und Kameradaten gesendet.",
     "es": "Nyx usa la cámara para hacer las fotos y los vídeos que envías, escanear códigos QR de contactos y mostrar tu vídeo en las llamadas. Se quedan en Nyx y se envían sin la ubicación ni los datos de la cámara.",
-    "fa": "Nyx از دوربین برای گرفتن عکس‌ها و ویدیوهایی که می‌فرستید، اسکن کدهای QR مخاطبان و نمایش ویدیوی شما در تماس‌ها استفاده می‌کند. آن‌ها در Nyx می‌مانند و بدون موقعیت مکانی و جزئیات دوربین ارسال می‌شوند.",
+    "fa": "‏Nyx از دوربین برای گرفتن عکس‌ها و ویدیوهایی که می‌فرستید، اسکن کدهای QR مخاطبان و نمایش ویدیوی شما در تماس‌ها استفاده می‌کند. آن‌ها در Nyx می‌مانند و بدون موقعیت مکانی و جزئیات دوربین ارسال می‌شوند.",
     "fr": "Nyx utilise l'appareil photo pour prendre les photos et les vidéos que vous envoyez, scanner les codes QR de vos contacts et afficher votre vidéo pendant les appels. Elles restent dans Nyx et sont envoyées sans leur position ni les détails de l'appareil.",
     "it": "Nyx usa la fotocamera per scattare le foto e registrare i video che invii, scansionare i codici QR dei contatti e mostrare il tuo video nelle chiamate. Restano in Nyx e vengono inviati senza posizione e dati della fotocamera.",
     "ja": "Nyx は、送信する写真や動画の撮影、連絡先の QR コードの読み取り、通話での映像の表示にカメラを使用します。写真や動画は Nyx 内にとどまり、位置情報やカメラの詳細なしで送信されます。",
@@ -11,13 +11,13 @@
     "pt": "O Nyx usa a câmera para tirar as fotos e gravar os vídeos que você envia, escanear códigos QR de contatos e mostrar seu vídeo nas chamadas. Eles ficam no Nyx e são enviados sem a localização nem os detalhes da câmera.",
     "ru": "Nyx использует камеру, чтобы снимать фото и видео, которые вы отправляете, сканировать QR-коды контактов и показывать ваше видео в звонках. Они остаются в Nyx и отправляются без местоположения и данных о камере.",
     "sr-Latn": "Nyx koristi kameru da snimi fotografije i video snimke koje šalješ, da skenira QR kodove kontakata i da prikaže tvoj video u pozivima. Oni ostaju u aplikaciji Nyx i šalju se bez lokacije i podataka o kameri.",
-    "zh-Hans": "Nyx 使用相机拍摄您发送的照片和视频、扫描联系人的二维码，并在通话中显示您的视频。照片和视频保留在 Nyx 中，发送时不含位置和相机信息。"
+    "zh-Hans": "Nyx 使用相机拍摄你发送的照片和视频、扫描联系人的二维码，并在通话中显示你的视频。照片和视频保留在 Nyx 中，发送时不含位置和相机信息。"
   },
   "NSFaceIDUsageDescription": {
     "ar": "يستخدم Nyx ميزة Face ID لفتح قفل التطبيق. ويمكنك دائمًا فتحه برمز PIN أيضًا.",
     "de": "Nyx verwendet Face ID, um die App zu entsperren. Mit deiner PIN geht es auch immer.",
     "es": "Nyx usa Face ID para desbloquear la app. Tu PIN también la desbloquea siempre.",
-    "fa": "Nyx از Face ID برای باز کردن قفل برنامه استفاده می‌کند. پین شما هم همیشه قفل آن را باز می‌کند.",
+    "fa": "‏Nyx از Face ID برای باز کردن قفل برنامه استفاده می‌کند. PIN شما هم همیشه قفل آن را باز می‌کند.",
     "fr": "Nyx utilise Face ID pour déverrouiller l'application. Votre code PIN la déverrouille toujours aussi.",
     "it": "Nyx usa Face ID per sbloccare l'app. Anche il tuo PIN la sblocca sempre.",
     "ja": "Nyx は、アプリのロック解除に Face ID を使用します。PIN でもいつでも解除できます。",
@@ -25,27 +25,27 @@
     "pt": "O Nyx usa o Face ID para desbloquear o app. Seu PIN também sempre o desbloqueia.",
     "ru": "Nyx использует Face ID для разблокировки приложения. PIN-код тоже всегда подходит.",
     "sr-Latn": "Nyx koristi Face ID za otključavanje aplikacije. Uvek je možeš otključati i PIN-om.",
-    "zh-Hans": "Nyx 使用面容 ID 解锁应用。您也始终可以用 PIN 码解锁。"
+    "zh-Hans": "Nyx 使用面容 ID 解锁应用。你也始终可以用 PIN 码解锁。"
   },
   "NSLocalNetworkUsageDescription": {
     "ar": "يستخدم Nyx الشبكة المحلية لإرسال حسابك إلى هاتف جديد، أو لاستلامه من هاتف قديم، عبر شبكة Wi-Fi نفسها. يتصل الهاتفان مباشرة ولا يمر أي شيء عبر الإنترنت.",
     "de": "Nyx verwendet das lokale Netzwerk, um dein Konto über dasselbe WLAN an ein neues Telefon zu senden oder von einem alten zu empfangen. Die beiden Telefone verbinden sich direkt und nichts läuft über das Internet.",
     "es": "Nyx usa la red local para enviar tu cuenta a un teléfono nuevo, o recibirla de uno antiguo, por la misma red Wi-Fi. Los dos teléfonos se conectan directamente y nada pasa por internet.",
-    "fa": "Nyx از شبکهٔ محلی استفاده می‌کند تا حساب شما را از طریق همان Wi-Fi به گوشی جدید بفرستد یا از گوشی قدیمی دریافت کند. دو گوشی مستقیم به هم وصل می‌شوند و چیزی از اینترنت رد نمی‌شود.",
+    "fa": "‏Nyx از شبکهٔ محلی استفاده می‌کند تا حساب شما را از طریق همان Wi-Fi به گوشی جدید بفرستد یا از گوشی قدیمی دریافت کند. دو گوشی مستقیم به هم وصل می‌شوند و چیزی از اینترنت رد نمی‌شود.",
     "fr": "Nyx utilise le réseau local pour envoyer votre compte vers un nouveau téléphone, ou le recevoir d'un ancien, sur le même réseau Wi-Fi. Les deux téléphones se connectent directement et rien ne passe par Internet.",
     "it": "Nyx usa la rete locale per inviare il tuo account a un nuovo telefono, o riceverlo da uno vecchio, sulla stessa rete Wi-Fi. I due telefoni si collegano direttamente e nulla passa da internet.",
-    "ja": "Nyx は、同じ Wi-Fi を通じてアカウントを新しい電話に送信する、または古い電話から受信するためにローカルネットワークを使用します。2 台の電話は直接接続し、インターネットは一切経由しません。",
+    "ja": "Nyx は、同じ Wi-Fi を通じてアカウントを新しいスマートフォンに送信する、または古いスマートフォンから受信するためにローカルネットワークを使用します。2 台のスマートフォンは直接接続し、インターネットは一切経由しません。",
     "ko": "Nyx는 같은 Wi-Fi를 통해 계정을 새 휴대폰으로 보내거나 이전 휴대폰에서 받기 위해 로컬 네트워크를 사용합니다. 두 휴대폰은 직접 연결되며 인터넷을 거치지 않습니다.",
-    "pt": "O Nyx usa a rede local para enviar sua conta a um telefone novo, ou recebê-la de um antigo, pela mesma rede Wi-Fi. Os dois telefones se conectam diretamente e nada passa pela internet.",
+    "pt": "O Nyx usa a rede local para enviar sua conta a um celular novo, ou recebê-la de um antigo, pela mesma rede Wi-Fi. Os dois celulars se conectam diretamente e nada passa pela internet.",
     "ru": "Nyx использует локальную сеть, чтобы отправить ваш аккаунт на новый телефон или получить его со старого по той же сети Wi-Fi. Телефоны соединяются напрямую, и ничего не проходит через интернет.",
     "sr-Latn": "Nyx koristi lokalnu mrežu da pošalje tvoj nalog na novi telefon, ili da ga primi sa starog, preko iste Wi-Fi mreže. Telefoni se povezuju direktno i ništa ne ide preko interneta.",
-    "zh-Hans": "Nyx 使用本地网络，通过同一 Wi-Fi 将您的账户发送到新手机，或从旧手机接收。两部手机直接连接，任何内容都不经过互联网。"
+    "zh-Hans": "Nyx 使用本地网络，通过同一 Wi-Fi 将你的账号发送到新手机，或从旧手机接收。两部手机直接连接，任何内容都不经过互联网。"
   },
   "NSMicrophoneUsageDescription": {
     "ar": "يستخدم Nyx الميكروفون لتسجيل الرسائل الصوتية وصوت مقاطع الفيديو التي تسجلها، ولنقل صوتك في المكالمات. تبقى التسجيلات داخل Nyx وتُرسل دون بيانات وصفية.",
     "de": "Nyx verwendet das Mikrofon, um Sprachnachrichten und den Ton deiner Videos aufzunehmen und um deine Stimme in Anrufen zu übertragen. Die Aufnahmen bleiben in Nyx und werden ohne Metadaten gesendet.",
     "es": "Nyx usa el micrófono para grabar mensajes de voz y el sonido de los vídeos que grabas, y para transmitir tu voz en las llamadas. Las grabaciones se quedan en Nyx y se envían sin metadatos.",
-    "fa": "Nyx از میکروفون برای ضبط پیام‌های صوتی و صدای ویدیوهایی که می‌گیرید و برای رساندن صدای شما در تماس‌ها استفاده می‌کند. ضبط‌ها در Nyx می‌مانند و بدون فراداده ارسال می‌شوند.",
+    "fa": "‏Nyx از میکروفون برای ضبط پیام‌های صوتی و صدای ویدیوهایی که می‌گیرید و برای رساندن صدای شما در تماس‌ها استفاده می‌کند. ضبط‌ها در Nyx می‌مانند و بدون فراداده ارسال می‌شوند.",
     "fr": "Nyx utilise le micro pour enregistrer les messages vocaux et le son des vidéos que vous filmez, et pour transmettre votre voix pendant les appels. Les enregistrements restent dans Nyx et sont envoyés sans métadonnées.",
     "it": "Nyx usa il microfono per registrare i messaggi vocali e l'audio dei video che registri, e per trasmettere la tua voce nelle chiamate. Le registrazioni restano in Nyx e vengono inviate senza metadati.",
     "ja": "Nyx は、ボイスメッセージや撮影する動画の音声の録音、通話での音声の送信にマイクを使用します。録音は Nyx 内にとどまり、メタデータなしで送信されます。",
@@ -53,13 +53,13 @@
     "pt": "O Nyx usa o microfone para gravar mensagens de voz e o som dos vídeos que você grava, e para transmitir sua voz nas chamadas. As gravações ficam no Nyx e são enviadas sem metadados.",
     "ru": "Nyx использует микрофон, чтобы записывать голосовые сообщения и звук снимаемых вами видео, а также передавать ваш голос в звонках. Записи остаются в Nyx и отправляются без метаданных.",
     "sr-Latn": "Nyx koristi mikrofon da snimi glasovne poruke i zvuk video snimaka koje praviš i da prenese tvoj glas u pozivima. Snimci ostaju u aplikaciji Nyx i šalju se bez metapodataka.",
-    "zh-Hans": "Nyx 使用麦克风录制语音消息和您所拍视频的声音，并在通话中传送您的声音。录音保留在 Nyx 中，发送时不含元数据。"
+    "zh-Hans": "Nyx 使用麦克风录制语音消息和你所拍视频的声音，并在通话中传送你的声音。录音保留在 Nyx 中，发送时不含元数据。"
   },
   "NSPhotoLibraryAddUsageDescription": {
     "ar": "يضيف Nyx صورة أو مقطع فيديو إلى مكتبتك، أو رمز QR الخاص بدعوتك، فقط عندما تحفظه.",
     "de": "Nyx fügt ein Foto oder Video oder den QR-Code deiner Einladung nur dann zu deiner Mediathek hinzu, wenn du es sicherst.",
     "es": "Nyx añade a tu fototeca una foto o un vídeo, o el código QR de tu invitación, solo cuando lo guardas.",
-    "fa": "Nyx فقط وقتی عکس، ویدیو یا کد QR دعوت شما را به کتابخانهٔ عکس‌ها اضافه می‌کند که آن را ذخیره کنید.",
+    "fa": "‏Nyx فقط وقتی عکس، ویدیو یا کد QR دعوت شما را به کتابخانهٔ عکس‌ها اضافه می‌کند که آن را ذخیره کنید.",
     "fr": "Nyx ajoute une photo ou une vidéo à votre photothèque, ou le code QR de votre invitation, uniquement lorsque vous l'enregistrez.",
     "it": "Nyx aggiunge alla tua libreria una foto o un video, o il codice QR del tuo invito, solo quando lo salvi.",
     "ja": "Nyx が写真や動画、または招待の QR コードをライブラリに追加するのは、保存したときだけです。",
@@ -67,6 +67,6 @@
     "pt": "O Nyx adiciona uma foto ou um vídeo à sua fototeca, ou o código QR do seu convite, somente quando você o salva.",
     "ru": "Nyx добавляет фото или видео либо QR-код вашего приглашения в медиатеку, только когда вы его сохраняете.",
     "sr-Latn": "Nyx dodaje fotografiju ili video snimak u tvoju biblioteku, ili QR kod tvoje pozivnice, samo kada ih sačuvaš.",
-    "zh-Hans": "仅当您保存时，Nyx 才会将照片、视频或您的邀请二维码添加到图库。"
+    "zh-Hans": "仅当你保存时，Nyx 才会将照片、视频或你的邀请二维码添加到图库。"
   }
 }
