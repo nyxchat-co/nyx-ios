@@ -585,14 +585,15 @@ actor GroupRings {
   }
 
   /// The system dropped every call it knew: the ring stops, as missed unless it was answered, and
-  /// nothing is ended or answered there under a UUID it no longer has.
+  /// nothing is ended or answered there under a UUID it no longer has. A report still on its way is
+  /// left to end the ring itself, if the system takes it after all.
   private func systemDroppedCalls() async {
-    reporting = nil
     checking = nil
     if let waited = stopWaiting() {
       claim(waited.callId)
-      if !waited.answered { ports.notifyMissed(waited.callId) }
       await ports.waitIsOver(waited.uuid)
+      // A person who answered is told, as when the ring they answered is refused
+      if waited.answered { ports.failed(.unavailable) } else { ports.notifyMissed(waited.callId) }
     }
     // One the system refused left its notice then
     if let ring = stop(), ring.system != nil { ports.notifyMissed(ring.call.callId) }
