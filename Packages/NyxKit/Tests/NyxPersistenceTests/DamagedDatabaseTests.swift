@@ -121,7 +121,10 @@ struct DamagedDatabaseTests {
     }
     try await database.write { db in try insertConversation(db, id: "conversation-2") }
 
-    #expect(try await counts.next() == 2)
+    // The observation can tell the old count once more before the new one
+    var count = try #require(try await counts.next())
+    while count == 1 { count = try #require(try await counts.next()) }
+    #expect(count == 2)
   }
 
   @Test("a backup's open leaves the hook of the session where it was")
@@ -193,6 +196,21 @@ struct DamagedDatabaseTests {
 
     await #expect(throws: StorageUnavailableError()) {
       try await database.write { _ in throw DatabaseError(resultCode: code) }
+    }
+    try database.close()
+  }
+
+  @Test(
+    "a database another connection holds refuses, so a message that met it is not given up",
+    arguments: [ResultCode.SQLITE_BUSY, .SQLITE_BUSY_SNAPSHOT])
+  func busyRefuses(code: ResultCode) async throws {
+    let database = try NyxDatabase.open(passphraseProvider: provider, directory: directory.url)
+
+    await #expect(throws: DatabaseBusyError()) {
+      try await database.write { _ in throw DatabaseError(resultCode: code) }
+    }
+    await #expect(throws: DatabaseBusyError()) {
+      try await database.read { _ in throw DatabaseError(resultCode: code) }
     }
     try database.close()
   }

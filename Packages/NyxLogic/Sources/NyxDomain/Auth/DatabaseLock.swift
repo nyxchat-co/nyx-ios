@@ -18,7 +18,13 @@ public struct StorageUnavailableError: Error, Equatable {
   public init() {}
 }
 
-/// An error of a database that refuses its access: the lock's close, damage, or a full disk.
+/// Another connection held the database: nothing was read or written, and it passes.
+public struct DatabaseBusyError: Error, Equatable {
+  public init() {}
+}
+
+/// An error of a database that refuses its access: the lock's close, damage, a full disk, or
+/// another connection that holds it.
 public protocol DatabaseRefusal: Error {
   /// Whether the refusal says nothing about the message that met it, so it is tried again.
   var refusesSession: Bool { get }
@@ -37,6 +43,11 @@ extension ChatsDamagedError: DatabaseRefusal {
 }
 
 extension StorageUnavailableError: DatabaseRefusal {
+  public var refusesSession: Bool { true }
+  public var isDamage: Bool { false }
+}
+
+extension DatabaseBusyError: DatabaseRefusal {
   public var refusesSession: Bool { true }
   public var isDamage: Bool { false }
 }
