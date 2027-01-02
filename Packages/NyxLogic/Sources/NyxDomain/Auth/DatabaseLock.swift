@@ -52,16 +52,47 @@ extension DatabaseBusyError: DatabaseRefusal {
   public var isDamage: Bool { false }
 }
 
+/// A failure of a store SQLite keeps beside the app's database, Navia's, by SQLite's result code.
+public protocol SQLiteCodedError: Error {
+  /// SQLite's extended code, whose low byte is the primary one; nil when the failure names none.
+  var sqliteCode: Int? { get }
+}
+
+/// What an `AppError` keeps of a failure of Navia's store: SQLite's code, and none of Navia's text.
+public struct NaviaStoreError: SQLiteCodedError, Equatable {
+  public let code: Int
+  public var sqliteCode: Int? { code }
+
+  public init(code: Int) {
+    self.code = code
+  }
+}
+
 /// The database refusal that `error` is or wraps: an `AppError` carries the failure it was made
 /// from as its cause, and so does an error that wraps an `AppError`. A file that found no space is
-/// `StorageUnavailableError` too.
+/// `StorageUnavailableError` too. Navia's store refuses as the app's database does when another
+/// connection holds it or the disk takes no write.
 public func databaseRefusal(in error: any Error) -> (any DatabaseRefusal)? {
   var current: (any Error)? = error
   for _ in 0..<8 {
     guard let candidate = current else { return nil }
     if let refusal = candidate as? any DatabaseRefusal, refusal.refusesSession { return refusal }
     if isOutOfSpace(candidate) { return StorageUnavailableError() }
+    if let code = (candidate as? any SQLiteCodedError)?.sqliteCode,
+      let refusal = storeRefusal(of: code)
+    {
+      return refusal
+    }
     current = (candidate as? AppError)?.cause
+  }
+  return nil
+}
+
+private func storeRefusal(of code: Int) -> (any DatabaseRefusal)? {
+  if code & 0xff == 5 { return DatabaseBusyError() }
+  // Full, and the I/O errors of a write, a sync, a directory sync, a truncate and the WAL index
+  if code & 0xff == 13 || [778, 1034, 1290, 1546, 4874].contains(code) {
+    return StorageUnavailableError()
   }
   return nil
 }

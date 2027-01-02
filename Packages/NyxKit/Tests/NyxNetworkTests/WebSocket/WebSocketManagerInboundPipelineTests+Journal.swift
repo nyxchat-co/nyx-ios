@@ -236,6 +236,7 @@ extension WebSocketManagerInboundPipelineTests {
     "a message a full or busy database could not store waits unACKed for any number of deliveries, then is handled",
     arguments: [
       DatabaseBusyError(), AppError.databaseError(cause: DatabaseBusyError()),
+      AppError.databaseError(cause: NaviaStoreError(code: 5)),
       StorageUnavailableError(), CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC),
       AppError.databaseError(cause: StorageUnavailableError()),
     ] as [any Error])

@@ -200,11 +200,15 @@ public final class NaviaRepositoryImpl: NaviaRepository {
 
   /// The domain error of each kind of Navia failure, with Android's texts, each ending in the
   /// case's name (`DatabaseError`) where Android's end in the exception's message. The message
-  /// is dropped, with no cause beside it: it can quote a DID, a key or a path.
+  /// is dropped, and the error itself is no cause of it: the message can quote a DID, a key or a
+  /// path. A failure of the store keeps SQLite's code alone (`NaviaStoreError`).
   static func mapNaviaError(_ error: DidCommError) -> AppError {
     let name = error.caseName
     return switch error {
-    case .DatabaseError: .databaseError(message: "Navia database error: \(name)")
+    case .DatabaseError:
+      .databaseError(
+        message: "Navia database error: \(name)",
+        cause: error.sqliteCode.map(NaviaStoreError.init(code:)))
     case .ParsingError: .validationError(message: "Invalid data format: \(name)")
     case .DidGenerationError: .cryptoError(message: "DID generation failed: \(name)")
     case .PackingError: .cryptoError(message: "Message encryption failed: \(name)")

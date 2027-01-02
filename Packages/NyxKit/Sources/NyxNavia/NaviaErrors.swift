@@ -109,6 +109,18 @@ extension DidCommError: @retroactive NameOnlyError {
   public var failureName: String { caseName }
 }
 
+/// A `DatabaseError` names SQLite's code in its text (`(code: 5) database is locked`), the one part
+/// of it that is read, so that a busy or full store is told from one that will fail again.
+// swift-format-ignore: AvoidRetroactiveConformances
+extension DidCommError: @retroactive SQLiteCodedError {
+  public var sqliteCode: Int? {
+    guard case .DatabaseError(let message) = self,
+      let found = message.firstMatch(of: /\(code: ([0-9]+)\)/)
+    else { return nil }
+    return Int(found.output.1)
+  }
+}
+
 /// Kotlin's `e.message` for an error from Navia or the manager: a `DidCommError`'s own message,
 /// otherwise what `throwableMessage(_:)` reads; nil for an error without one.
 func naviaMessage(of error: any Error) -> String? {
