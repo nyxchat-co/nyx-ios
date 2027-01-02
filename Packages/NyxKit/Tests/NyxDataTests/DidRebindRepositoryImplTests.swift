@@ -304,6 +304,27 @@ struct DidRebindRepositoryImplTests {
     #expect(try await storage.deviceStore.device(phone)?.retiredAt != nil)
   }
 
+  @Test("a busy database under the move is thrown as itself, so the frame is not counted against")
+  func busyDatabaseIsThrown() async throws {
+    navia.stub {
+      $0.rebindRatchetPeer = { _, _, _, _, _ in
+        .error(.generalError(message: "no", cause: DatabaseBusyError()))
+      }
+    }
+    try await givenDirectChat()
+    await #expect(throws: DatabaseBusyError.self) {
+      try await repository.applyDidRebind(
+        messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+    }
+
+    try await storage.conversations.deleteConversationById(Self.conversationId)
+    try await givenGroup()
+    await #expect(throws: DatabaseBusyError.self) {
+      try await repository.applyDidRebind(
+        messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+    }
+  }
+
   @Test("a rebind with no list still tells the devices, so those of the old root are retired")
   func handsOnNoList() async throws {
     try await givenDirectChat()

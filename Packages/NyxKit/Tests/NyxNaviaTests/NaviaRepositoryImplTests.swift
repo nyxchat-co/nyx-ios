@@ -408,6 +408,9 @@ struct NaviaRepositoryImplTests {
     #expect(await start(badPickle)?.message == "Failed to start a ratchet session: bad_pickle")
     #expect(await rebind(CancellationError())?.cause is CancellationError)
     #expect(await start(CancellationError())?.cause is CancellationError)
+    // A busy or full database is kept as its refusal, so the frame is not counted against
+    #expect(await rebind(DatabaseBusyError())?.cause is DatabaseBusyError)
+    #expect(await start(StorageUnavailableError())?.cause is StorageUnavailableError)
   }
 
   @Test("a rebind whose caller's writes throw comes back as an error naming the type only")

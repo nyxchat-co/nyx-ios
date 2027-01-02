@@ -340,6 +340,21 @@ extension WhistleRepositoryImplTests {
     #expect(lines.allSatisfy { !$0.contains("did:") })
   }
 
+  @Test("a busy database under the move is thrown as itself, so the frame is not counted against")
+  func rebindMeetsABusyDatabase() async throws {
+    _ = try await givenActiveThread()
+    navia.stub {
+      $0.rebindRatchetPeer = { _, _, _, _, _ in
+        .error(.generalError(message: "no", cause: DatabaseBusyError()))
+      }
+    }
+
+    await #expect(throws: DatabaseBusyError.self) {
+      _ = try await repository.handleWhistleRebind(
+        messageJson: WhistleRepositoryImplFixture.rebindJson())
+    }
+  }
+
   @Test("a ratchet step that fails leaves the thread alone, and the failure reaches the journal")
   func rebindRatchetFailureIsRethrown() async throws {
     let row = try await givenActiveThread()

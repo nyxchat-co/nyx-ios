@@ -164,7 +164,7 @@ public final class NaviaRepositoryImpl: NaviaRepository {
       return .error(
         .generalError(
           message: "Failed to start a ratchet session: \(logName(of: error))",
-          cause: error is CancellationError ? error : nil))
+          cause: Self.ratchetCause(error)))
     }
   }
 
@@ -183,8 +183,14 @@ public final class NaviaRepositoryImpl: NaviaRepository {
       return .error(
         .generalError(
           message: "Failed to move a ratchet session: \(logName(of: error))",
-          cause: error is CancellationError ? error : nil))
+          cause: Self.ratchetCause(error)))
     }
+  }
+
+  /// What a failed ratchet step keeps of `error`: a cancellation, or the refusal of a busy or
+  /// full database, which is no fault of the frame. Nothing of Navia's text.
+  private static func ratchetCause(_ error: any Error) -> (any Error)? {
+    error is CancellationError ? error : databaseRefusal(in: error)
   }
 
   /// `error` as the domain sees it: a `DidCommError` through `mapNaviaError(_:)`, any other error

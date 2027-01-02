@@ -214,6 +214,8 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       try Task.checkCancellation()
       if superseded.withLock({ $0 }) { return drop("unknown chat") }
       if case .error(.validationError) = moved { return drop("bundle refused") }
+      // A busy or full database says nothing of the frame: it is thrown as itself
+      if case .error(let error) = moved, let refusal = databaseRefusal(in: error) { throw refusal }
       throw RatchetSessionNotStartedError()
     }
     backupOutdated()
@@ -286,6 +288,9 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         }
         try Task.checkCancellation()
         if case .error(.validationError) = moved { return refuse("bundle refused") }
+        if case .error(let error) = moved, let refusal = databaseRefusal(in: error) {
+          throw refusal
+        }
         throw RatchetSessionNotStartedError()
       }
       backupOutdated()
