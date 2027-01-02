@@ -751,6 +751,30 @@ struct GroupRingsPushTests {
     #expect(record.all == ["end true remoteEnded", "notify missedGroupCall"])
   }
 
+  @Test("a reset of the system's calls takes the ring down and ends nothing there")
+  func systemReset() async {
+    let record = Record()
+    let push = ring(record: record)
+    await push.received(delivery)
+    await waitUntil { record.holds.withLock { $0 } == 1 }
+
+    await push.systemEvent(.reset)
+
+    #expect(record.all == ["ring true", "clear", "notify missedGroupCall"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
+    #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("a reset while the start is still awaited leaves a missed call, and ends nothing there")
+  func systemResetDuringTheWait() async {
+    let record = Record()
+
+    await ring(record: record, onWait: { await $0.systemEvent(.reset) }).received(delivery)
+
+    #expect(record.all == ["notify missedGroupCall"])
+  }
+
   @Test("an empty room ends the ring as ended by the caller, and its circuit is given back")
   func emptyRoomEnds() async {
     let record = Record()
