@@ -154,6 +154,15 @@ struct RowDragClaim {
   var release: () -> Void = {}
 }
 
+extension RowDragClaim {
+  /// A row's claim over its swipe. A row that stops swiping takes no new claim and still releases:
+  /// a touch claimed before may lift after, as the press on a voice note's track that starts a
+  /// selection does.
+  init(swipes: Bool, claim: @escaping () -> Void, release: @escaping () -> Void) {
+    self.init(claim: swipes ? claim : {}, release: release)
+  }
+}
+
 private struct RowDragClaimKey: EnvironmentKey {
   static var defaultValue: RowDragClaim { RowDragClaim() }
 }
@@ -256,9 +265,8 @@ private struct SwipeToReplyModifier: ViewModifier {
       row
         .environment(
           \.rowDragClaim,
-          configuration.enabled
-            ? RowDragClaim(claim: { drag.claim() }, release: { drag.release() })
-            : RowDragClaim()
+          RowDragClaim(
+            swipes: configuration.enabled, claim: { drag.claim() }, release: { drag.release() })
         )
     )
   }

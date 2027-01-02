@@ -117,8 +117,8 @@ struct PendingVoiceNotePlayerModel: Equatable {
 /// How a touch on a voice note's track is told apart, one finger from its press to its lift:
 /// nyx-android's `SeekTrack` pointer loop, apart from the view so it can be driven touch by touch.
 /// A tap seeks where it lands; a drag follows the finger and seeks where it lifts; a press held
-/// past the long-press time, when the note has an export menu, raises that menu and does nothing
-/// else, even if the finger then moves. A press that goes more up and down than across before it
+/// past the long-press time, when the note has a long press, does that and nothing else, even if
+/// the finger then moves. A press that goes more up and down than across before it
 /// is a drag is the chat list's scroll: the track gives it up for good and seeks nowhere, as
 /// Android's loop cancels once the list has consumed the move.
 struct SeekTrackGesture: Equatable {
@@ -140,15 +140,17 @@ struct SeekTrackGesture: Equatable {
   static let longPressDelay: Duration = .milliseconds(500)
 
   private var phase = Phase.idle
+  private var downAt = ContinuousClock.Instant.now
   private var startX: CGFloat = 0
   private var last: Float = 0
 
   /// Whether a finger holds the track.
   var isActive: Bool { phase != .idle }
 
-  mutating func down(x: CGFloat) -> [Event] {
+  mutating func down(x: CGFloat, at time: ContinuousClock.Instant = .now) -> [Event] {
     guard phase == .idle else { return [] }
     phase = .pending
+    downAt = time
     startX = x
     return []
   }
@@ -178,6 +180,14 @@ struct SeekTrackGesture: Equatable {
     guard phase == .pending else { return [] }
     phase = .longPressed
     return [.longPress]
+  }
+
+  /// Asked before a move and a lift, where the note has a long press: once its time has passed, the
+  /// press is a long press even if the timer has not run yet. The row's own press may have selected
+  /// the message by then, which moves the bubble under a finger that did not move.
+  mutating func held(at time: ContinuousClock.Instant = .now, longPresses: Bool) -> [Event] {
+    guard longPresses, downAt.duration(to: time) >= Self.longPressDelay else { return [] }
+    return longPressElapsed()
   }
 
   /// The finger lifted at `x`.
@@ -227,8 +237,8 @@ enum SeekTrackAdjustment {
 /// adjustable control.
 ///
 /// `stateText` is what a screen reader says about the value, the time; nil while the note plays.
-/// `onLongPress` is the export menu, when the note has one: the track takes the long press from
-/// the column around it, so it hands it on.
+/// `onLongPress` is the tile's long press, when it has one: the track takes it from the column
+/// around it, so it hands it on.
 ///
 /// The track keeps its horizontal drag from the row's swipe to reply: it claims the touch
 /// (`EnvironmentValues.rowDragClaim`) from its first move to its lift.
@@ -265,12 +275,14 @@ struct SeekTrack<Content: View>: View {
                 dispatch(touch.down(x: value.startLocation.x))
                 startLongPressTimer()
               }
+              dispatch(touch.held(longPresses: onLongPress != nil))
               dispatch(
                 touch.move(
                   x: value.location.x, dy: value.translation.height, width: width, rtl: rtl))
             }
             .onEnded { value in
               longPressTimer?.cancel()
+              dispatch(touch.held(longPresses: onLongPress != nil))
               dispatch(touch.up(x: value.location.x, width: width, rtl: rtl))
               rowDragClaim.release()
             }

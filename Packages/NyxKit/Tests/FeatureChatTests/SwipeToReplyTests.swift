@@ -149,6 +149,23 @@ struct SwipeToReplyTests {
     #expect(result.drag.offset == 0)
   }
 
+  @Test("should release a claim after the row stopped swiping, and take no new one")
+  func releaseAfterTheSwipeIsOff() {
+    var drag = SwipeToReplyDrag()
+    let row = { (swipes: Bool) in
+      RowDragClaim(swipes: swipes, claim: { drag.claim() }, release: { drag.release() })
+    }
+
+    // A press on a track claims the touch and starts the selection, which turns the swipe off
+    // before the finger lifts
+    row(true).claim()
+    row(false).release()
+    #expect(drag == SwipeToReplyDrag())
+
+    row(false).claim()
+    #expect(drag == SwipeToReplyDrag())
+  }
+
   @Test("should swipe again once the child's touch is over, by its release or by the row's end")
   func claimEndsWithTheTouch() {
     // A tap on the child never reaches the row's drag, so only the child's release ends the claim

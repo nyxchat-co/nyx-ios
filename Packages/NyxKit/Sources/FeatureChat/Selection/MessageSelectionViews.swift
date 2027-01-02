@@ -9,6 +9,8 @@ extension MessageAction {
     case .selectText: .messageActionSelectText
     case .edit: .messageActionEdit
     case .forward: .messageActionForward
+    case .save: ExportMenuEntry(.save).label
+    case .share: ExportMenuEntry(.share).label
     case .pin: .pinActionPin
     case .unpin: .pinActionUnpin
     case .remind: .noteReminderActionSet
@@ -24,6 +26,8 @@ extension MessageAction {
     case .selectText: .fileDescription
     case .edit: .pencil
     case .forward: .send
+    case .save: ExportMenuEntry(.save).icon
+    case .share: ExportMenuEntry(.share).icon
     case .pin: .pin
     case .unpin: .pinnedOff
     case .remind: .bell
@@ -100,8 +104,9 @@ struct MessageActionBar: View {
 /// The frame a message row sits in so it can be selected.
 ///
 /// Outside selection a long press anywhere in the row calls `onStart`, which selects this message,
-/// and VoiceOver offers it as an action. A press that a control inside the row takes (a link, a
-/// tile, a quote) does not reach it.
+/// and VoiceOver offers it as an action. The row's press runs alongside the controls inside it, so
+/// a press on an attachment tile calls `onStart` twice, in either order: with nil from the row and
+/// with the item's id from the tile (`EnvironmentValues.selectAttachment`).
 /// In selection the row is covered by a layer that takes every tap and calls `onToggle`, so nothing
 /// inside the row is operated while messages are being picked; the layer is a checkbox to
 /// VoiceOver, and a selected row is tinted and carries a check in the gutter.
@@ -111,7 +116,7 @@ struct SelectableMessage<Content: View>: View {
 
   let selecting: Bool
   let selected: Bool
-  let onStart: () -> Void
+  let onStart: @MainActor @Sendable (_ attachmentId: String?) -> Void
   let onToggle: () -> Void
   @ViewBuilder let content: Content
 
@@ -126,6 +131,9 @@ struct SelectableMessage<Content: View>: View {
       }
       content
         .frame(maxWidth: .infinity)
+        // Set while selecting too, so a tile keeps its gesture through the press that starts it
+        .environment(\.selectAttachment) { [onStart] item in onStart(item.id) }
+        .environment(\.isSelectingMessages, selecting)
     }
     .overlay {
       if selecting {
@@ -137,7 +145,7 @@ struct SelectableMessage<Content: View>: View {
       }
     }
     .background(tint)
-    .modifier(RowLongPress(enabled: !selecting, onStart: onStart))
+    .modifier(RowLongPress(enabled: !selecting, onStart: { onStart(nil) }))
   }
 }
 
@@ -151,8 +159,12 @@ private struct RowLongPress: ViewModifier {
   func body(content: Content) -> some View {
     content
       .contentShape(Rectangle())
-      // Simultaneous, so a drag that starts on a row still scrolls the list
-      .simultaneousGesture(LongPressGesture().onEnded { _ in onStart() }, isEnabled: enabled)
+      // Simultaneous, so a drag that starts on a row still scrolls the list. A finger that moves as
+      // far as a voice note's track counts as a drag is no press, so it does not select and seek
+      .simultaneousGesture(
+        LongPressGesture(maximumDistance: SeekTrackGesture.slop).onEnded { _ in onStart() },
+        isEnabled: enabled
+      )
       .accessibilityActions {
         if enabled {
           Button(L10n.string(.chatMessageSelectAction), action: onStart)

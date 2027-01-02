@@ -1,3 +1,4 @@
+import NyxDesignSystem
 import NyxDomain
 import Testing
 
@@ -179,6 +180,60 @@ struct MessageSelectionRulesTests {
   @Test("the reaction picker needs a conversation")
   func reactionTargetWithoutConversation() {
     #expect(MessageSelectionRules.reactionTarget([Self.message()], in: nil) == nil)
+  }
+
+  @Test("offers Save and Share after Forward, each as the export menu lists it, for one message")
+  func saveAndShare() {
+    let actions = { (selected: [Message], exports: [ExportAction]) in
+      MessageSelectionRules.actionsOf(
+        selected, in: Self.chat(.direct), canReply: false, isOwn: Self.isMine, exports: exports)
+    }
+    let photo = Self.message("m", .image, content: "")
+
+    #expect(actions([photo], [.share, .save]) == [.forward, .save, .share, .pin, .delete])
+    #expect(actions([photo], [.save]) == [.forward, .save, .pin, .delete])
+    #expect(actions([photo], []) == [.forward, .pin, .delete])
+    #expect(actions([photo, Self.message("b")], [.save, .share]) == [.forward, .delete])
+  }
+
+  private static func withItems(
+    _ states: [TransferState], viewOnce: Bool = false, deleted: Bool = false
+  ) -> Message {
+    var message = message("m", .image, content: "", deleted: deleted, viewOnce: viewOnce)
+    message.attachments = states.enumerated().map { index, state in
+      Attachment(
+        id: "a\(index)", index: index, kind: .image, mediaType: "image/jpeg", sniffedType: nil,
+        filename: nil, size: 10, width: 4, height: 3, durationMs: nil, transferState: state,
+        transferredBytes: 0, peerFetchState: nil)
+    }
+    return message
+  }
+
+  @Test(
+    "Save and Share act on the pressed attachment, else on the only one that can be exported",
+    arguments: [
+      ([withItems([.available, .available])], "a1", "a1"),
+      ([withItems([.available, .available])], nil, nil),
+      ([withItems([.available])], nil, "a0"),
+      ([withItems([.remote, .available])], nil, "a1"),
+      ([withItems([.remote, .available])], "a0", nil),
+      ([withItems([.remote])], nil, nil),
+      ([withItems([.available], viewOnce: true)], "a0", nil),
+      ([withItems([.available], deleted: true)], nil, nil),
+      ([withItems([.available]), message("b")], "a0", nil),
+    ] as [([Message], String?, String?)])
+  func exportTarget(_ selected: [Message], _ pressed: String?, _ target: String?) {
+    let found = MessageSelectionRules.exportTarget(
+      selected, pressed: pressed, canExport: true, isWhistle: false, isOwn: Self.isMine)
+    #expect(found?.id == target)
+  }
+
+  @Test("no attachment leaves a chat that lets nothing out")
+  func noExportTargetWhereNothingLeaves() {
+    #expect(
+      MessageSelectionRules.exportTarget(
+        [Self.withItems([.available])], pressed: "a0", canExport: false, isWhistle: false,
+        isOwn: Self.isMine) == nil)
   }
 
   @Test("a scheduled row is left out of a selection")
