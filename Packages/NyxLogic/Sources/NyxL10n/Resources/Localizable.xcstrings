@@ -375,7 +375,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scegli il tuo nome di visualizzazione"
+            "value" : "Scegli il tuo nome visualizzato"
           }
         },
         "ja" : {
@@ -1697,7 +1697,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation archivée."
+            "value" : "Aucune discussion archivée."
           }
         },
         "it" : {
@@ -4021,7 +4021,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les pièces jointes ne peuvent pas être envoyées dans cette conversation"
+            "value" : "Les pièces jointes ne peuvent pas être envoyées dans cette discussion"
           }
         },
         "it" : {
@@ -10596,7 +10596,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 창은 한 번만 볼 수 있는 항목을 스크린샷과 화면 녹화로부터 보호할 수 없어 여기서는 열 수 없습니다. 휴대전화에서 여세요."
+            "value" : "이 창은 한 번만 볼 수 있는 항목을 스크린샷과 화면 녹화로부터 보호할 수 없어 여기서는 열 수 없습니다. 휴대폰에서 여세요."
           }
         },
         "pt" : {
@@ -12167,19 +12167,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "写真からあなたの端末と撮影場所が特定される可能性があります。スクリーンショットには画面のサイズが表れます。"
+            "value" : "写真からあなたのスマートフォンと撮影場所が特定される可能性があります。スクリーンショットには画面のサイズが表れます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사진으로 당신의 휴대전화와 촬영 장소가 드러날 수 있습니다. 스크린샷에는 화면 크기가 나타납니다."
+            "value" : "사진으로 당신의 휴대폰과 촬영 장소가 드러날 수 있습니다. 스크린샷에는 화면 크기가 나타납니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uma foto pode identificar o seu telefone e onde foi tirada; capturas de tela mostram o tamanho da sua tela."
+            "value" : "Uma foto pode identificar o seu celular e onde foi tirada; capturas de tela mostram o tamanho da sua tela."
           }
         },
         "ru" : {
@@ -13940,7 +13940,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的聊天、联系人和设置将保存在一个加密文件中，不包含 举报对话。"
+            "value" : "你的聊天、联系人和设置将保存在一个加密文件中，不包含举报对话。"
           }
         }
       }
@@ -19144,19 +19144,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erlaube der App, die Biometrie deines Geräts zu verwenden, um dich in dein Nyx-Konto einzuloggen."
+            "value" : "Erlaube der App, die Biometrie deines Geräts zu verwenden, um Nyx zu entsperren."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow the app to use your devices biometrics to unlock the Nyx app."
+            "value" : "Allow the app to use your device's biometrics to unlock the Nyx app."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permite que la aplicación use la biometría de tu dispositivo para iniciar sesión en tu cuenta de Nyx."
+            "value" : "Permite que la aplicación use la biometría de tu dispositivo para desbloquear Nyx."
           }
         },
         "fa" : {
@@ -19168,7 +19168,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Autorisez l'application à utiliser la biométrie de votre appareil pour vous connecter à votre compte Nyx."
+            "value" : "Autorisez l'application à utiliser la biométrie de votre appareil pour déverrouiller Nyx."
           }
         },
         "it" : {
@@ -19192,7 +19192,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permitir que o aplicativo use a biometria do seu dispositivo para fazer login em sua conta Nyx."
+            "value" : "Permitir que o aplicativo use a biometria do seu dispositivo para desbloquear o Nyx."
           }
         },
         "ru" : {
@@ -20300,13 +20300,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الكاميرا متوقفة"
+            "value" : "إيقاف الكاميرا"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kamera aus"
+            "value" : "Kamera ausschalten"
           }
         },
         "en" : {
@@ -20318,13 +20318,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cámara desactivada"
+            "value" : "Desactivar cámara"
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "دوربین خاموش"
+            "value" : "خاموش کردن دوربین"
           }
         },
         "fr" : {
@@ -20336,7 +20336,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotocamera spenta"
+            "value" : "Disattiva fotocamera"
           }
         },
         "ja" : {
@@ -20354,13 +20354,13 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Câmera desligada"
+            "value" : "Desligar câmera"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Камера выключена"
+            "value" : "Выключить камеру"
           }
         },
         "sr-Latn" : {
@@ -20383,13 +20383,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الكاميرا قيد التشغيل"
+            "value" : "تشغيل الكاميرا"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kamera ein"
+            "value" : "Kamera einschalten"
           }
         },
         "en" : {
@@ -20401,13 +20401,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cámara activada"
+            "value" : "Activar cámara"
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "دوربین روشن"
+            "value" : "روشن کردن دوربین"
           }
         },
         "fr" : {
@@ -20419,7 +20419,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotocamera attiva"
+            "value" : "Attiva fotocamera"
           }
         },
         "ja" : {
@@ -20437,13 +20437,13 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Câmera ligada"
+            "value" : "Ligar câmera"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Камера включена"
+            "value" : "Включить камеру"
           }
         },
         "sr-Latn" : {
@@ -22917,7 +22917,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通話はTor経由にできません。この通話に限り、あなたの端末はNyxの通話サーバーに直接接続し、サーバーはあなたのIPアドレスを見て、この連絡先と結びつける可能性があります。同じネットワークからの通話どうしも結びつけられる可能性があります。相手にIPアドレスが見えることはありません。メッセージは引き続きTor経由で、プライバシーレベルは変わりません。"
+            "value" : "通話はTor経由にできません。この通話に限り、あなたのスマートフォンはNyxの通話サーバーに直接接続し、サーバーはあなたのIPアドレスを見て、この連絡先と結びつける可能性があります。同じネットワークからの通話どうしも結びつけられる可能性があります。相手にIPアドレスが見えることはありません。メッセージは引き続きTor経由で、プライバシーレベルは変わりません。"
           }
         },
         "ko" : {
@@ -25004,7 +25004,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permita que o Nyx grave a tela nas configurações do sistema e compartilhe novamente."
+            "value" : "Permita que o Nyx grave a tela nos Ajustes do Sistema e compartilhe novamente."
           }
         },
         "ru" : {
@@ -25863,13 +25863,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مكبّر الصوت متوقف"
+            "value" : "إيقاف مكبّر الصوت"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lautsprecher aus"
+            "value" : "Lautsprecher ausschalten"
           }
         },
         "en" : {
@@ -25887,7 +25887,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "بلندگو خاموش"
+            "value" : "خاموش کردن بلندگو"
           }
         },
         "fr" : {
@@ -25946,13 +25946,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مكبّر الصوت قيد التشغيل"
+            "value" : "تشغيل مكبّر الصوت"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lautsprecher ein"
+            "value" : "Lautsprecher einschalten"
           }
         },
         "en" : {
@@ -25970,7 +25970,7 @@
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "بلندگو روشن"
+            "value" : "روشن کردن بلندگو"
           }
         },
         "fr" : {
@@ -33335,7 +33335,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este chat não está mais disponível."
+            "value" : "Esta conversa não está mais disponível."
           }
         },
         "ru" : {
@@ -34639,7 +34639,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx ne peut pas lire vos conversations : nous ne recevons que ce que vous écrivez ici. Le signalement est envoyé par e-mail depuis votre propre adresse."
+            "value" : "Nyx ne peut pas lire vos discussions : nous ne recevons que ce que vous écrivez ici. Le signalement est envoyé par e-mail depuis votre propre adresse."
           }
         },
         "it" : {
@@ -35801,7 +35801,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rechercher dans cette conversation"
+            "value" : "Rechercher dans cette discussion"
           }
         },
         "it" : {
@@ -36394,7 +36394,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このチャットの新しいメッセージは、既読になってから選んだ時間が過ぎると、すべての端末から削除されます。"
+            "value" : "このチャットの新しいメッセージは、既読になってから選んだ時間が過ぎると、すべてのスマートフォンから削除されます。"
           }
         },
         "ko" : {
@@ -37129,7 +37129,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le fichier de vos conversations sur ce téléphone est endommagé. Nyx n'a rien supprimé. Redémarrez le téléphone et saisissez de nouveau votre PIN. Si cela ne suffit pas et que vous avez un fichier de sauvegarde, réinstallez Nyx et restaurez-le. La réinstallation efface les conversations de ce téléphone."
+            "value" : "Le fichier de vos discussions sur ce téléphone est endommagé. Nyx n'a rien supprimé. Redémarrez le téléphone et saisissez de nouveau votre PIN. Si cela ne suffit pas et que vous avez un fichier de sauvegarde, réinstallez Nyx et restaurez-le. La réinstallation efface les discussions de ce téléphone."
           }
         },
         "it" : {
@@ -37212,7 +37212,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vos conversations n'ont pas pu être lues"
+            "value" : "Vos discussions n'ont pas pu être lues"
           }
         },
         "it" : {
@@ -37378,7 +37378,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous n'avez actuellement aucune\nconversation active"
+            "value" : "Vous n'avez actuellement aucune\ndiscussion active"
           }
         },
         "it" : {
@@ -37461,7 +37461,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conversations"
+            "value" : "Discussions"
           }
         },
         "it" : {
@@ -37628,7 +37628,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette version de Nyx ne peut pas ouvrir vos conversations. Mettez Nyx à jour depuis l'App Store."
+            "value" : "Cette version de Nyx ne peut pas ouvrir vos discussions. Mettez Nyx à jour depuis l'App Store."
           }
         },
         "it" : {
@@ -37730,13 +37730,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx가 이 휴대전화의 이전 데이터를 지우지 못했습니다. 이 휴대전화에서 Nyx를 삭제한 다음 다시 설치하세요."
+            "value" : "Nyx가 이 휴대폰의 이전 데이터를 지우지 못했습니다. 이 휴대폰에서 Nyx를 삭제한 다음 다시 설치하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Nyx não conseguiu apagar os dados antigos deste telefone. Exclua o Nyx deste telefone e instale-o novamente."
+            "value" : "O Nyx não conseguiu apagar os dados antigos deste celular. Exclua o Nyx deste celular e instale-o novamente."
           }
         },
         "ru" : {
@@ -37903,7 +37903,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A hora do seu telefone parece errada — defina-a como automática"
+            "value" : "A hora do seu celular parece errada — defina-a como automática"
           }
         },
         "ru" : {
@@ -37974,19 +37974,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "お使いの端末の時刻が正しくないようです。自動に設定してください"
+            "value" : "お使いのスマートフォンの時刻が正しくないようです。自動に設定してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대전화의 시간이 잘못된 것 같습니다. 자동으로 설정하세요"
+            "value" : "휴대폰의 시간이 잘못된 것 같습니다. 자동으로 설정하세요"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A hora do seu telefone parece errada: defina-a como automática"
+            "value" : "A hora do seu celular parece errada: defina-a como automática"
           }
         },
         "ru" : {
@@ -39800,7 +39800,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この数字を%1$@の数字と、直接会って、または通話で比べてください。両方の端末で同じなら、間に入っている人はいません。"
+            "value" : "この数字を%1$@の数字と、直接会って、または通話で比べてください。両方のスマートフォンで同じなら、間に入っている人はいません。"
           }
         },
         "ko" : {
@@ -39966,7 +39966,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接会ったり通話したりして比べられませんか？Nyxの外で確認リンクを送ってください。相手が自分の端末で開くと、同じコードが確認されます。"
+            "value" : "直接会ったり通話したりして比べられませんか？Nyxの外で確認リンクを送ってください。相手が自分のスマートフォンで開くと、同じコードが確認されます。"
           }
         },
         "ko" : {
@@ -41863,7 +41863,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Démarrer une nouvelle conversation"
+            "value" : "Démarrer une nouvelle discussion"
           }
         },
         "it" : {
@@ -41946,7 +41946,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation"
+            "value" : "Aucune discussion"
           }
         },
         "it" : {
@@ -43612,7 +43612,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rimuovi"
+            "value" : "Non fissare più"
           }
         },
         "ja" : {
@@ -45871,7 +45871,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O servidor já não guarda nada para você, mas o Nyx não conseguiu apagar este celular. Apague-o agora."
+            "value" : "O servidor não guarda mais nada para você, mas o Nyx não conseguiu apagar este celular. Apague-o agora."
           }
         },
         "ru" : {
@@ -46037,7 +46037,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Nyx pede ao app de %1$@ que exclua este chat também. Não pode garantir: o pedido espera até 30 dias se a pessoa estiver offline, um app pode ignorá-lo, e o que foi salvo, encaminhado ou copiado em backup permanece."
+            "value" : "O Nyx pede ao app de %1$@ que exclua esta conversa também. Não pode garantir: o pedido espera até 30 dias se a pessoa estiver offline, um app pode ignorá-lo, e o que foi salvo, encaminhado ou copiado em backup permanece."
           }
         },
         "ru" : {
@@ -47353,7 +47353,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末だけで削除"
+            "value" : "このスマートフォンだけで削除"
           }
         },
         "ko" : {
@@ -47365,7 +47365,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Excluir apenas neste telefone"
+            "value" : "Excluir apenas neste celular"
           }
         },
         "ru" : {
@@ -47614,7 +47614,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A hora dos teus dois dispositivos é diferente. Define-a como automática em ambos e tenta de novo."
+            "value" : "A hora dos seus dois dispositivos é diferente. Defina-a como automática em ambos e tente de novo."
           }
         },
         "ru" : {
@@ -49338,7 +49338,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor の準備ができていないか、サーバーが混み合っています。レポートはこの端末に残り、可能になり次第送信されます。"
+            "value" : "Tor の準備ができていないか、サーバーが混み合っています。レポートはこのスマートフォンに残り、可能になり次第送信されます。"
           }
         },
         "ko" : {
@@ -49350,7 +49350,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Tor não está pronto ou o servidor está ocupado. O relatório fica neste telefone e é enviado assim que for possível."
+            "value" : "O Tor não está pronto ou o servidor está ocupado. O relatório fica neste celular e é enviado assim que for possível."
           }
         },
         "ru" : {
@@ -49499,7 +49499,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nome di visualizzazione"
+            "value" : "Nome visualizzato"
           }
         },
         "ja" : {
@@ -49601,7 +49601,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Face ID e Touch ID abrem o Nyx sem PIN, então ignoram o PIN de coação. Desative-os nos Ajustes se o PIN de coação deve ser a única entrada."
+            "value" : "Face ID e Touch ID abrem o Nyx sem PIN, então ignoram o PIN de coação. Desative-os nas Configurações se o PIN de coação deve ser a única entrada."
           }
         },
         "ru" : {
@@ -49755,7 +49755,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自分の PIN の代わりにこの PIN を入力すると、この端末の Nyx は完全に消去され、アプリは新しくインストールした状態に戻ります。"
+            "value" : "自分の PIN の代わりにこの PIN を入力すると、このスマートフォンの Nyx は完全に消去され、アプリは新しくインストールした状態に戻ります。"
           }
         },
         "ko" : {
@@ -49767,7 +49767,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Digitar este PIN em vez do seu apaga o Nyx neste telefone de forma definitiva e deixa o aplicativo como se tivesse acabado de ser instalado."
+            "value" : "Digitar este PIN em vez do seu apaga o Nyx neste celular de forma definitiva e deixa o aplicativo como se tivesse acabado de ser instalado."
           }
         },
         "ru" : {
@@ -54000,7 +54000,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível carregar seus chats."
+            "value" : "Não foi possível carregar suas conversas."
           }
         },
         "ru" : {
@@ -54480,7 +54480,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il nome di visualizzazione può contenere solo lettere, numeri, spazi, underscore e trattini"
+            "value" : "Il nome visualizzato può contenere solo lettere, numeri, spazi, underscore e trattini"
           }
         },
         "ja" : {
@@ -54563,7 +54563,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il nome di visualizzazione è obbligatorio"
+            "value" : "Il nome visualizzato è obbligatorio"
           }
         },
         "ja" : {
@@ -54646,7 +54646,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il nome di visualizzazione deve essere inferiore a %lld caratteri"
+            "value" : "Il nome visualizzato deve essere inferiore a %lld caratteri"
           }
         },
         "ja" : {
@@ -54729,7 +54729,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il nome di visualizzazione deve essere di almeno %lld caratteri"
+            "value" : "Il nome visualizzato deve essere di almeno %lld caratteri"
           }
         },
         "ja" : {
@@ -56324,7 +56324,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível carregar os chats"
+            "value" : "Não foi possível carregar as conversas"
           }
         },
         "ru" : {
@@ -59041,7 +59041,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation non lue"
+            "value" : "Aucune discussion non lue"
           }
         },
         "it" : {
@@ -70474,7 +70474,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este convite já não é válido."
+            "value" : "Este convite não é mais válido."
           }
         },
         "ru" : {
@@ -74037,13 +74037,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "마치려면 휴대전화에서 Nyx를 여세요."
+            "value" : "마치려면 휴대폰에서 Nyx를 여세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abra o Nyx no telefone para concluir."
+            "value" : "Abra o Nyx no celular para concluir."
           }
         },
         "ru" : {
@@ -74369,13 +74369,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "설정 중… 휴대전화에서 Nyx를 열어 두세요."
+            "value" : "설정 중… 휴대폰에서 Nyx를 열어 두세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurando… mantenha o Nyx aberto no telefone."
+            "value" : "Configurando… mantenha o Nyx aberto no celular."
           }
         },
         "ru" : {
@@ -74618,13 +74618,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대전화에서 Nyx가 열려 있으면 보통 약 1분 뒤에 이 채팅을 여기서 사용할 수 있습니다. 휴대전화에서 방금 수준을 올렸다면 며칠 걸릴 수 있습니다. 서버는 이 채팅과 직접 앞당겨 설정한 다른 채팅들, 그리고 아마 이 기기가 스스로 설정한 채팅들까지 한 사람의 것임을 알 수 있게 됩니다. 내용은 읽을 수 없습니다."
+            "value" : "휴대폰에서 Nyx가 열려 있으면 보통 약 1분 뒤에 이 채팅을 여기서 사용할 수 있습니다. 휴대폰에서 방금 수준을 올렸다면 며칠 걸릴 수 있습니다. 서버는 이 채팅과 직접 앞당겨 설정한 다른 채팅들, 그리고 아마 이 기기가 스스로 설정한 채팅들까지 한 사람의 것임을 알 수 있게 됩니다. 내용은 읽을 수 없습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta conversa costuma funcionar aqui em cerca de um minuto, se o Nyx estiver aberto no seu telefone. Se o nível no telefone acabou de ser aumentado, pode levar alguns dias. O servidor poderá saber que ela e as outras conversas que você acelerou são de uma mesma pessoa, e provavelmente também as conversas que este dispositivo configurou sozinho. Ele não consegue lê-las."
+            "value" : "Esta conversa costuma funcionar aqui em cerca de um minuto, se o Nyx estiver aberto no seu celular. Se o nível no celular acabou de ser aumentado, pode levar alguns dias. O servidor poderá saber que ela e as outras conversas que você acelerou são de uma mesma pessoa, e provavelmente também as conversas que este dispositivo configurou sozinho. Ele não consegue lê-las."
           }
         },
         "ru" : {
@@ -75264,7 +75264,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si vous choisissez perdu ou volé, le serveur peut savoir que les conversations de cet appareil sont à une même personne."
+            "value" : "Si vous choisissez perdu ou volé, le serveur peut savoir que les discussions de cet appareil sont à une même personne."
           }
         },
         "it" : {
@@ -78474,7 +78474,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대전화가 잠금 화면 뒤에 Nyx 통화를 숨깁니다. Nyx가 다른 앱 위에 표시되도록 허용하면 통화가 전체 화면으로 표시됩니다."
+            "value" : "휴대폰이 잠금 화면 뒤에 Nyx 통화를 숨깁니다. Nyx가 다른 앱 위에 표시되도록 허용하면 통화가 전체 화면으로 표시됩니다."
           }
         },
         "pt" : {
@@ -80698,13 +80698,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PIN/パターンで端末を解除してください"
+            "value" : "PIN/パターンでスマートフォンを解除してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PIN/패턴으로 휴대전화 잠금 해제"
+            "value" : "PIN/패턴으로 휴대폰 잠금 해제"
           }
         },
         "pt" : {
@@ -81392,7 +81392,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此设备将退出你的账户并被清除。它已持有的消息无法收回。"
+            "value" : "此设备将退出你的账号并被清除。它已持有的消息无法收回。"
           }
         }
       }
@@ -81766,7 +81766,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les nouveaux contacts utiliseront le mode normal. Vos conversations reviennent sur votre compte principal une par une tant que Nyx est ouvert, et retrouvent les notifications et les appels en arrière-plan. Les serveurs de Nyx pourront de nouveau voir que ces contacts appartiennent à un même compte. Les signalements restent tels quels."
+            "value" : "Les nouveaux contacts utiliseront le mode normal. Vos discussions reviennent sur votre compte principal une par une tant que Nyx est ouvert, et retrouvent les notifications et les appels en arrière-plan. Les serveurs de Nyx pourront de nouveau voir que ces contacts appartiennent à un même compte. Les signalements restent tels quels."
           }
         },
         "it" : {
@@ -81808,7 +81808,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账户，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账户。举报保持不变。"
+            "value" : "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账号，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账号。举报保持不变。"
           }
         }
       }
@@ -82604,7 +82604,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cet appareil ne déplace pas vos conversations, c'est votre appareil principal qui le fait. Une conversation qu'il déplace ne fonctionne plus ici tant que vous ne la configurez pas de nouveau depuis ses options. Les serveurs ont peut-être déjà vu vos conversations ensemble."
+            "value" : "Cet appareil ne déplace pas vos discussions, c'est votre appareil principal qui le fait. Une discussion qu'il déplace ne fonctionne plus ici tant que vous ne la configurez pas de nouveau depuis ses options. Les serveurs ont peut-être déjà vu vos discussions ensemble."
           }
         },
         "it" : {
@@ -82812,7 +82812,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在将聊天移回你的账户：%1$lld/%2$lld。通知和通话会逐个聊天恢复。"
+            "value" : "正在将聊天移回你的账号：%1$lld/%2$lld。通知和通话会逐个聊天恢复。"
           }
         }
       }
@@ -82895,7 +82895,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在将聊天移回你的账户：%1$lld/%2$lld。正在等待对方打开 Nyx。"
+            "value" : "正在将聊天移回你的账号：%1$lld/%2$lld。正在等待对方打开 Nyx。"
           }
         }
       }
@@ -83019,7 +83019,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld conversations sur %2$lld déplacées"
+            "value" : "%1$lld discussions sur %2$lld déplacées"
           }
         },
         "it" : {
@@ -83102,7 +83102,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld conversations sur %2$lld ramenées"
+            "value" : "%1$lld discussions sur %2$lld ramenées"
           }
         },
         "it" : {
@@ -83517,7 +83517,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les appareils liés avant le niveau Maximum seront dissociés et devront être liés de nouveau : %1$@. Les conversations qu'ils contiennent et les messages pas encore envoyés depuis ceux-ci seront perdus."
+            "value" : "Les appareils liés avant le niveau Maximum seront dissociés et devront être liés de nouveau : %1$@. Les discussions qu'ils contiennent et les messages pas encore envoyés depuis ceux-ci seront perdus."
           }
         },
         "it" : {
@@ -83547,7 +83547,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Устройства, связанные до уровня «Максимальный», будут отвязаны, и их нужно связать заново: %1$@. Чаты на них и ещё не отправленные с них сообщения будут потеряны."
+            "value" : "Устройства, связанные до перехода на уровень «Максимальный», будут отвязаны, и их нужно связать заново: %1$@. Чаты на них и ещё не отправленные с них сообщения будут потеряны."
           }
         },
         "sr-Latn" : {
@@ -83600,7 +83600,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si vous les gardez, chaque conversation cesse d'y fonctionner dès qu'elle passe au niveau Maximum."
+            "value" : "Si vous les gardez, chaque discussion cesse d'y fonctionner dès qu'elle passe au niveau Maximum."
           }
         },
         "it" : {
@@ -83683,7 +83683,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lié avant le niveau Maximum. Les conversations cessent d'y fonctionner à mesure qu'elles passent à ce niveau. Retirez-le et liez-le de nouveau."
+            "value" : "Lié avant le niveau Maximum. Les discussions cessent d'y fonctionner à mesure qu'elles passent à ce niveau. Retirez-le et liez-le de nouveau."
           }
         },
         "it" : {
@@ -83713,7 +83713,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Связано до уровня «Максимальный». Чаты перестают на нём работать по мере перехода на этот уровень. Удалите его и свяжите заново."
+            "value" : "Связано до перехода на уровень «Максимальный». Чаты перестают на нём работать по мере перехода на этот уровень. Удалите его и свяжите заново."
           }
         },
         "sr-Latn" : {
@@ -83766,7 +83766,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cet appareil a été lié avant le niveau Maximum. Pour l'utiliser à ce niveau, dissociez-le puis liez-le de nouveau depuis votre téléphone. Ses conversations et les messages pas encore envoyés depuis celui-ci seront perdus."
+            "value" : "Cet appareil a été lié avant le niveau Maximum. Pour l'utiliser à ce niveau, dissociez-le puis liez-le de nouveau depuis votre téléphone. Ses discussions et les messages pas encore envoyés depuis celui-ci seront perdus."
           }
         },
         "it" : {
@@ -83784,19 +83784,19 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 기기는 ‘최대’ 수준 전에 연결했습니다. ‘최대’에서 사용하려면 연결을 해제한 뒤 휴대전화에서 다시 연결하세요. 이 기기의 채팅과 아직 보내지 않은 메시지는 사라집니다."
+            "value" : "이 기기는 ‘최대’ 수준 전에 연결했습니다. ‘최대’에서 사용하려면 연결을 해제한 뒤 휴대폰에서 다시 연결하세요. 이 기기의 채팅과 아직 보내지 않은 메시지는 사라집니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este dispositivo foi vinculado antes do nível Máximo. Para usá-lo nesse nível, desvincule-o e vincule-o de novo a partir do telefone. As conversas nele e as mensagens ainda não enviadas a partir dele serão perdidas."
+            "value" : "Este dispositivo foi vinculado antes do nível Máximo. Para usá-lo nesse nível, desvincule-o e vincule-o de novo a partir do celular. As conversas nele e as mensagens ainda não enviadas a partir dele serão perdidas."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это устройство связано до уровня «Максимальный». Чтобы использовать его на этом уровне, отвяжите его и свяжите заново с телефона. Чаты на нём и ещё не отправленные с него сообщения будут потеряны."
+            "value" : "Это устройство было связано до перехода на уровень «Максимальный». Чтобы использовать его на этом уровне, отвяжите его и свяжите заново с телефона. Чаты на нём и ещё не отправленные с него сообщения будут потеряны."
           }
         },
         "sr-Latn" : {
@@ -86102,7 +86102,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末からのみ削除します。"
+            "value" : "このスマートフォンからのみ削除します。"
           }
         },
         "ko" : {
@@ -86114,7 +86114,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove apenas deste telefone."
+            "value" : "Remove apenas deste celular."
           }
         },
         "ru" : {
@@ -86555,7 +86555,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末からのみ削除します。団体は受信した内容を保持します。"
+            "value" : "このスマートフォンからのみ削除します。団体は受信した内容を保持します。"
           }
         },
         "ko" : {
@@ -86567,7 +86567,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove apenas deste telefone. A organização mantém o que recebeu."
+            "value" : "Remove apenas deste celular. A organização mantém o que recebeu."
           }
         },
         "ru" : {
@@ -87267,7 +87267,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warnung: Du hast noch 1 Versuch, bevor dein Konto gesperrt wird.\n\nWenn du erneut einen falschen Zugangscode eingibst, wird dein Konto vorübergehend gesperrt und du musst warten, bevor du es erneut versuchen kannst."
+            "value" : "Warnung: Du hast noch 1 Versuch, bevor die App gesperrt wird.\n\nWenn du erneut einen falschen Zugangscode eingibst, wird die App vorübergehend gesperrt und du musst warten, bevor du es erneut versuchen kannst."
           }
         },
         "en" : {
@@ -87279,7 +87279,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Advertencia: Te queda 1 intento más antes de que tu cuenta sea bloqueada.\n\nSi ingresas un código de acceso incorrecto nuevamente, tu cuenta será bloqueada temporalmente y necesitarás esperar antes de intentar de nuevo."
+            "value" : "Advertencia: Te queda 1 intento más antes de que la app se bloquee.\n\nSi introduces un código de acceso incorrecto otra vez, la app se bloqueará temporalmente y tendrás que esperar antes de volver a intentarlo."
           }
         },
         "fa" : {
@@ -87291,7 +87291,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Attention : Il vous reste 1 tentative avant que votre compte ne soit verrouillé.\n\nSi vous entrez à nouveau un code d'accès incorrect, votre compte sera temporairement verrouillé et vous devrez attendre avant de réessayer."
+            "value" : "Attention : Il vous reste 1 tentative avant que l'application ne soit verrouillée.\n\nSi vous entrez à nouveau un code d'accès incorrect, l'application sera temporairement verrouillée et vous devrez attendre avant de réessayer."
           }
         },
         "it" : {
@@ -87315,7 +87315,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aviso: Você tem mais 1 tentativa restante antes de sua conta ser bloqueada.\n\nSe você digitar uma senha incorreta novamente, sua conta será temporariamente bloqueada e você precisará esperar antes de tentar novamente."
+            "value" : "Aviso: Você tem mais 1 tentativa restante antes de o app ser bloqueado.\n\nSe você digitar uma senha incorreta novamente, o app será bloqueado temporariamente e você precisará esperar antes de tentar novamente."
           }
         },
         "ru" : {
@@ -87955,7 +87955,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conversations"
+            "value" : "Discussions"
           }
         },
         "it" : {
@@ -88370,7 +88370,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inviter plusieurs personnes dans une conversation"
+            "value" : "Inviter plusieurs personnes dans une discussion"
           }
         },
         "it" : {
@@ -88785,7 +88785,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nouvelle conversation"
+            "value" : "Nouvelle discussion"
           }
         },
         "it" : {
@@ -91471,19 +91471,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "以前の端末からチャットを受信中"
+            "value" : "以前のスマートフォンからチャットを受信中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이전 휴대전화에서 채팅 수신 중"
+            "value" : "이전 휴대폰에서 채팅 수신 중"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recebendo suas conversas do telefone antigo"
+            "value" : "Recebendo suas conversas do celular antigo"
           }
         },
         "ru" : {
@@ -91554,19 +91554,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しい端末にチャットを送信中"
+            "value" : "新しいスマートフォンにチャットを送信中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "새 휴대전화로 채팅 전송 중"
+            "value" : "새 휴대폰으로 채팅 전송 중"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enviando suas conversas para o novo telefone"
+            "value" : "Enviando suas conversas para o novo celular"
           }
         },
         "ru" : {
@@ -93911,7 +93911,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已关联的设备需要账户订阅"
+            "value" : "已关联的设备需要账号订阅"
           }
         }
       }
@@ -95222,7 +95222,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permita que o Nyx use a câmera nas Configurações do sistema e tente novamente."
+            "value" : "Permita que o Nyx use a câmera nos Ajustes do Sistema e tente novamente."
           }
         },
         "ru" : {
@@ -95388,7 +95388,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permita que o Nyx use o microfone nas Configurações do sistema e tente novamente."
+            "value" : "Permita que o Nyx use o microfone nos Ajustes do Sistema e tente novamente."
           }
         },
         "ru" : {
@@ -95619,7 +95619,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rimuovi"
+            "value" : "Non fissare più"
           }
         },
         "ja" : {
@@ -96834,7 +96834,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser PIN-Code wird jedes Mal verwendet, wenn du dich in deinem Nyx-Konto anmelden möchtest."
+            "value" : "Dieser PIN-Code wird jedes Mal verwendet, wenn du Nyx entsperren möchtest."
           }
         },
         "en" : {
@@ -96846,7 +96846,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este código PIN se utilizará cada vez que quieras iniciar sesión en tu cuenta Nyx."
+            "value" : "Este código PIN se utilizará cada vez que quieras desbloquear Nyx."
           }
         },
         "fa" : {
@@ -96858,7 +96858,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce code PIN sera utilisé chaque fois que vous voudrez vous connecter à votre compte Nyx."
+            "value" : "Ce code PIN sera utilisé chaque fois que vous voudrez déverrouiller Nyx."
           }
         },
         "it" : {
@@ -96882,7 +96882,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este código PIN será usado toda vez que você quiser fazer login em sua conta Nyx."
+            "value" : "Este código PIN será usado toda vez que você quiser desbloquear o Nyx."
           }
         },
         "ru" : {
@@ -97700,7 +97700,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ Nyx のロックを解除できない場合（充電器をなくした、入院した、端末を持たずに旅行したなど）、この端末の Nyx のすべてが完全に消去されます。復元できるようにしたい場合は、先にバックアップを作成してください。"
+            "value" : "%1$@ Nyx のロックを解除できない場合（充電器をなくした、入院した、スマートフォンを持たずに旅行したなど）、このスマートフォンの Nyx のすべてが完全に消去されます。復元できるようにしたい場合は、先にバックアップを作成してください。"
           }
         },
         "ko" : {
@@ -97712,7 +97712,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se você não conseguir desbloquear o Nyx por %1$@ (um carregador perdido, uma internação, uma viagem sem o telefone), tudo no Nyx neste telefone é apagado para sempre. Faça um backup antes, se quiser poder restaurar."
+            "value" : "Se você não conseguir desbloquear o Nyx por %1$@ (um carregador perdido, uma internação, uma viagem sem o celular), tudo no Nyx neste celular é apagado para sempre. Faça um backup antes, se quiser poder restaurar."
           }
         },
         "ru" : {
@@ -97949,7 +97949,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選んだ期間 Nyx のロックを解除しないと、Nyx はこの端末で自分自身を消去します。すべてのチャット、連絡先、通報、鍵が対象です。その後は新しくインストールした状態に見えます。誰にも何も送信されず、元に戻すことはできません。"
+            "value" : "選んだ期間 Nyx のロックを解除しないと、Nyx はこのスマートフォンで自分自身を消去します。すべてのチャット、連絡先、通報、鍵が対象です。その後は新しくインストールした状態に見えます。誰にも何も送信されず、元に戻すことはできません。"
           }
         },
         "ko" : {
@@ -97961,7 +97961,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se você não desbloquear o Nyx durante o tempo que escolher, o Nyx se apaga sozinho neste telefone: todas as conversas, contatos, denúncias e chaves. Depois ele parece recém-instalado. Nada é enviado a ninguém e não há como desfazer."
+            "value" : "Se você não desbloquear o Nyx durante o tempo que escolher, o Nyx se apaga sozinho neste celular: todas as conversas, contatos, denúncias e chaves. Depois ele parece recém-instalado. Nada é enviado a ninguém e não há como desfazer."
           }
         },
         "ru" : {
@@ -98447,7 +98447,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書き出したバックアップは消去されません。送信したメッセージは相手の端末に残ります。"
+            "value" : "書き出したバックアップは消去されません。送信したメッセージは相手のスマートフォンに残ります。"
           }
         },
         "ko" : {
@@ -98459,7 +98459,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Os backups que você exportou não são apagados. As mensagens que você enviou continuam nos telefones de outras pessoas."
+            "value" : "Os backups que você exportou não são apagados. As mensagens que você enviou continuam nos celulars de outras pessoas."
           }
         },
         "ru" : {
@@ -98530,7 +98530,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "端末の電源が切れている間、Nyx は端末の時計だけを頼りにします。"
+            "value" : "スマートフォンの電源が切れている間、Nyx はスマートフォンの時計だけを頼りにします。"
           }
         },
         "ko" : {
@@ -98542,7 +98542,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enquanto o telefone está desligado, o Nyx só pode se guiar pelo relógio do telefone."
+            "value" : "Enquanto o celular está desligado, o Nyx só pode se guiar pelo relógio do celular."
           }
         },
         "ru" : {
@@ -98613,7 +98613,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PIN を知っている人や、時間切れの前に端末のストレージをコピーする人からは守れません。"
+            "value" : "PIN を知っている人や、時間切れの前にスマートフォンのストレージをコピーする人からは守れません。"
           }
         },
         "ko" : {
@@ -98625,7 +98625,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não protege contra alguém que conheça o seu PIN ou que copie o armazenamento do telefone antes de o tempo acabar."
+            "value" : "Não protege contra alguém que conheça o seu PIN ou que copie o armazenamento do celular antes de o tempo acabar."
           }
         },
         "ru" : {
@@ -98697,7 +98697,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックグラウンドでアプリをいつ実行するかは iOS が決めます。Nyx は、期限が過ぎたあとに iOS が実行を許可した時点で自分を消去します。アプリスイッチャーで Nyx を上にスワイプして終了すると、開かれるまで iOS は Nyx を実行しません。端末の電源が切れている時間や、再起動後にまだロックが解除されていない時間は、最初のリマインダーまでしか数えられません。"
+            "value" : "バックグラウンドでアプリをいつ実行するかは iOS が決めます。Nyx は、期限が過ぎたあとに iOS が実行を許可した時点で自分を消去します。アプリスイッチャーで Nyx を上にスワイプして終了すると、開かれるまで iOS は Nyx を実行しません。スマートフォンの電源が切れている時間や、再起動後にまだロックが解除されていない時間は、最初のリマインダーまでしか数えられません。"
           }
         },
         "ko" : {
@@ -98709,7 +98709,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O iOS decide quando os apps podem ser executados em segundo plano. O Nyx se apaga sozinho quando o iOS o deixa ser executado depois que o tempo acaba. Se você deslizar o Nyx para fora no seletor de apps, o iOS não o executará até que seja aberto. O tempo em que o telefone fica desligado, ou reiniciado e ainda não desbloqueado, só conta até o primeiro lembrete."
+            "value" : "O iOS decide quando os apps podem ser executados em segundo plano. O Nyx se apaga sozinho quando o iOS o deixa ser executado depois que o tempo acaba. Se você deslizar o Nyx para fora no seletor de apps, o iOS não o executará até que seja aberto. O tempo em que o celular fica desligado, ou reiniciado e ainda não desbloqueado, só conta até o primeiro lembrete."
           }
         },
         "ru" : {
@@ -100111,7 +100111,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メッセージと連絡先はTor経由になります。通知は引き続きApple経由で端末を起こしますが、メッセージの内容は含まれません。"
+            "value" : "メッセージと連絡先はTor経由になります。通知は引き続きApple経由でスマートフォンを起こしますが、メッセージの内容は含まれません。"
           }
         },
         "ko" : {
@@ -100123,7 +100123,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suas mensagens e contatos passam pelo Tor. As notificações ainda acordam o telefone pela Apple; elas não levam o conteúdo das mensagens."
+            "value" : "Suas mensagens e contatos passam pelo Tor. As notificações ainda acordam o celular pela Apple; elas não levam o conteúdo das mensagens."
           }
         },
         "ru" : {
@@ -100787,7 +100787,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Nyx pode acordar este telefone através de %1$@. %1$@ verá quando chega uma notificação, mas nunca o que ela diz."
+            "value" : "O Nyx pode acordar este celular através de %1$@. %1$@ verá quando chega uma notificação, mas nunca o que ela diz."
           }
         },
         "ru" : {
@@ -102008,7 +102008,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous avez déjà une conversation avec ce contact."
+            "value" : "Vous avez déjà une discussion avec ce contact."
           }
         },
         "it" : {
@@ -108264,7 +108264,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rechercher des conversations"
+            "value" : "Rechercher des discussions"
           }
         },
         "it" : {
@@ -108430,7 +108430,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation trouvée pour %1$@"
+            "value" : "Aucune discussion trouvée pour %1$@"
           }
         },
         "it" : {
@@ -110115,7 +110115,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pode ler as suas mensagens enquanto estiver conectada. Desconecte o celular do computador, depois feche o Nyx e abra-o de novo."
+            "value" : "Pode ler as suas mensagens enquanto estiver conectado. Desconecte o celular do computador, depois feche o Nyx e abra-o de novo."
           }
         },
         "ru" : {
@@ -111314,7 +111314,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الحنجرة_العميقة_2024"
+            "value" : "المصدر_السري_2024"
           }
         },
         "de" : {
@@ -113336,7 +113336,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conversations"
+            "value" : "Discussions"
           }
         },
         "it" : {
@@ -115827,7 +115827,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La taille du texte dans les conversations et dans la zone de saisie."
+            "value" : "La taille du texte dans les discussions et dans la zone de saisie."
           }
         },
         "it" : {
@@ -116510,13 +116510,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대전화가 잠겨 있을 때 수신 전화를 전체 화면으로 표시할지는 iOS가 결정합니다."
+            "value" : "휴대폰이 잠겨 있을 때 수신 전화를 전체 화면으로 표시할지는 iOS가 결정합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "É o iOS que decide se uma chamada recebida ocupa a tela inteira com o telefone bloqueado."
+            "value" : "É o iOS que decide se uma chamada recebida ocupa a tela inteira com o celular bloqueado."
           }
         },
         "ru" : {
@@ -116813,13 +116813,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los chats y grupos nuevos que cree empiezan con este temporizador. Los chats existentes, los reportes y la nota para mí mantienen el suyo."
+            "value" : "Los chats y grupos nuevos que crees empiezan con este temporizador. Los chats existentes, los reportes y la nota para mí mantienen el suyo."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "گفتگوها و گروه‌های جدیدی که می‌سازید با این تایمر شروع می‌شوند. گفتگوهای موجود، گزارش‌ها و «یادداشت برای خودم» تایمر خودشان را نگه می‌دارند."
+            "value" : "گفتگوها و گروه‌های جدیدی که می‌سازید با این تایمر شروع می‌شوند. گفتگوهای موجود، گزارش‌ها و «یادداشت شخصی» تایمر خودشان را نگه می‌دارند."
           }
         },
         "fr" : {
@@ -116831,7 +116831,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le nuove chat e i gruppi che crei partono con questo timer. Le chat esistenti, le segnalazioni e la nota per me mantengono il loro."
+            "value" : "Le nuove chat e i gruppi che crei partono con questo timer. Le chat esistenti, le segnalazioni e «Note personali» mantengono il loro."
           }
         },
         "ja" : {
@@ -116849,7 +116849,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As novas conversas e os grupos que você criar começam com este temporizador. As conversas existentes, as denúncias e a nota para mim mantêm o seu."
+            "value" : "As novas conversas e os grupos que você criar começam com este temporizador. As conversas existentes, as denúncias e «Notas para mim» mantêm o seu."
           }
         },
         "ru" : {
@@ -116920,7 +116920,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しく作成するチャットとグループにはこのタイマーが使われ、メッセージは既読になってから選んだ時間が過ぎると、すべての端末から削除されます。"
+            "value" : "新しく作成するチャットとグループにはこのタイマーが使われ、メッセージは既読になってから選んだ時間が過ぎると、すべてのスマートフォンから削除されます。"
           }
         },
         "ko" : {
@@ -117075,7 +117075,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dans les conversations, seul le clavier fourni avec votre téléphone est utilisé : le clavier d'une autre application ne voit donc pas ce que vous écrivez. Dans les signalements, c'est toujours le cas."
+            "value" : "Dans les discussions, seul le clavier fourni avec votre téléphone est utilisé : le clavier d'une autre application ne voit donc pas ce que vous écrivez. Dans les signalements, c'est toujours le cas."
           }
         },
         "it" : {
@@ -117093,13 +117093,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "채팅에서는 휴대전화에 기본으로 들어 있는 키보드만 사용하므로, 다른 앱의 키보드는 입력한 내용을 볼 수 없습니다. 신고에서는 항상 이렇게 됩니다."
+            "value" : "채팅에서는 휴대폰에 기본으로 들어 있는 키보드만 사용하므로, 다른 앱의 키보드는 입력한 내용을 볼 수 없습니다. 신고에서는 항상 이렇게 됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nas conversas só se usa o teclado que vem com o seu telefone, por isso o teclado de outra app não vê o que escreve. Nas denúncias é sempre assim."
+            "value" : "Nas conversas só se usa o teclado que vem com o seu celular, por isso o teclado de outro app não vê o que você escreve. Nas denúncias é sempre assim."
           }
         },
         "ru" : {
@@ -117425,13 +117425,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "링크한 페이지를 휴대전화가 불러와 미리보기를 만듭니다. 받은 미리보기는 그대로 표시됩니다. 신고에서는 아무것도 불러오지 않습니다. 링크는 도메인만 표시되므로 사이트가 당신을 알 수 없습니다."
+            "value" : "링크한 페이지를 휴대폰이 불러와 미리보기를 만듭니다. 받은 미리보기는 그대로 표시됩니다. 신고에서는 아무것도 불러오지 않습니다. 링크는 도메인만 표시되므로 사이트가 당신을 알 수 없습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O seu telefone carrega a página de um link que você compartilha, para criar uma pré-visualização. As pré-visualizações recebidas continuam aparecendo. Nas denúncias nada é carregado: os links mostram apenas o domínio, por isso o site nunca vê você."
+            "value" : "O seu celular carrega a página de um link que você compartilha, para criar uma pré-visualização. As pré-visualizações recebidas continuam aparecendo. Nas denúncias nada é carregado: os links mostram apenas o domínio, por isso o site nunca vê você."
           }
         },
         "ru" : {
@@ -120161,7 +120161,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末の Nyx を消去する 2 つ目の PIN"
+            "value" : "このスマートフォンの Nyx を消去する 2 つ目の PIN"
           }
         },
         "ko" : {
@@ -120173,7 +120173,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um segundo PIN que apaga o Nyx neste telefone"
+            "value" : "Um segundo PIN que apaga o Nyx neste celular"
           }
         },
         "ru" : {
@@ -120583,13 +120583,13 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 휴대전화에는 암호가 설정되어 있지 않아서 휴대전화를 집어 든 사람은 누구나 열 수 있습니다. 휴대전화의 설정 앱에서 암호를 설정하세요."
+            "value" : "이 휴대폰에는 암호가 설정되어 있지 않아서 휴대폰을 집어 든 사람은 누구나 열 수 있습니다. 휴대폰의 설정 앱에서 암호를 설정하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este telefone não tem código, por isso qualquer pessoa que o pegue pode abri-lo. Defina um na app Ajustes do telefone."
+            "value" : "Este celular não tem código, por isso qualquer pessoa que o pegue pode abri-lo. Defina um no app Ajustes do celular."
           }
         },
         "ru" : {
@@ -121397,7 +121397,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez Nyx pour choisir une conversation"
+            "value" : "Ouvrez Nyx pour choisir une discussion"
           }
         },
         "it" : {
@@ -121481,7 +121481,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez la notification ou ouvrez Nyx pour choisir une conversation"
+            "value" : "Touchez la notification ou ouvrez Nyx pour choisir une discussion"
           }
         },
         "it" : {
@@ -121648,7 +121648,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seules les conversations actives peuvent recevoir un partage. Démarrez d'abord une discussion, puis partagez à nouveau."
+            "value" : "Seules les discussions actives peuvent recevoir un partage. Démarrez d'abord une discussion, puis partagez à nouveau."
           }
         },
         "it" : {
@@ -121731,7 +121731,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation pour partager"
+            "value" : "Aucune discussion pour partager"
           }
         },
         "it" : {
@@ -122573,7 +122573,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ より古いメッセージとメディアは、今すぐこの端末から削除され、その後はおよそ1日に1回削除されます。"
+            "value" : "%1$@ より古いメッセージとメディアは、今すぐこのスマートフォンから削除され、その後はおよそ1日に1回削除されます。"
           }
         },
         "ko" : {
@@ -122585,7 +122585,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mensagens e mídia com mais de %1$@ são removidas deste telefone agora e depois cerca de uma vez por dia."
+            "value" : "Mensagens e mídia com mais de %1$@ são removidas deste celular agora e depois cerca de uma vez por dia."
           }
         },
         "ru" : {
@@ -123641,7 +123641,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Supprime ici ses messages et ses médias. La conversation et le contact restent."
+            "value" : "Supprime ici ses messages et ses médias. La discussion et le contact restent."
           }
         },
         "it" : {
@@ -123890,7 +123890,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tous les messages et médias de %1$@ seront supprimés de ce téléphone. La conversation et le contact restent."
+            "value" : "Tous les messages et médias de %1$@ seront supprimés de ce téléphone. La discussion et le contact restent."
           }
         },
         "it" : {
@@ -128162,7 +128162,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 %1$@ 账户没有有效的 Nyx 订阅。如果你使用其他账户订阅，请登录该账户后重试。"
+            "value" : "你的 %1$@ 账号没有有效的 Nyx 订阅。如果你使用其他账号订阅，请登录该账号后重试。"
           }
         }
       }
@@ -131550,7 +131550,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A bridge não conseguiu iniciar. Se você salvou linhas de ponte, verifique-as ou remova-as."
+            "value" : "A bridge não conseguiu iniciar. Se você salvou linhas de bridge, verifique-as ou remova-as."
           }
         },
         "ru" : {
@@ -131621,7 +131621,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末の日付または時刻が正しくありません。端末の設定で修正してください。"
+            "value" : "このスマートフォンの日付または時刻が正しくありません。スマートフォンの設定で修正してください。"
           }
         },
         "ko" : {
@@ -131633,7 +131633,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A data ou a hora deste telefone está errada. Corrija nas configurações do telefone."
+            "value" : "A data ou a hora deste celular está errada. Corrija nas configurações do celular."
           }
         },
         "ru" : {
@@ -131704,7 +131704,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末はインターネットに接続されていません。"
+            "value" : "このスマートフォンはインターネットに接続されていません。"
           }
         },
         "ko" : {
@@ -131716,7 +131716,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este telefone não tem conexão com a internet."
+            "value" : "Este celular não tem conexão com a internet."
           }
         },
         "ru" : {
@@ -131870,7 +131870,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末でTorを起動できませんでした。"
+            "value" : "このスマートフォンでTorを起動できませんでした。"
           }
         },
         "ko" : {
@@ -131882,7 +131882,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Tor não conseguiu iniciar neste telefone."
+            "value" : "O Tor não conseguiu iniciar neste celular."
           }
         },
         "ru" : {
@@ -133044,7 +133044,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajustes de privacidade"
+            "value" : "Configurações de privacidade"
           }
         },
         "ru" : {
@@ -133696,7 +133696,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Torを停止し、この端末に保存されたものをすべて削除します。通報やメッセージには影響しません。次回の接続は最初からになり、時間がかかります。"
+            "value" : "Torを停止し、このスマートフォンに保存されたものをすべて削除します。通報やメッセージには影響しません。次回の接続は最初からになり、時間がかかります。"
           }
         },
         "ko" : {
@@ -133708,7 +133708,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isto para o Tor e apaga tudo o que ele guardou neste telefone. Suas denúncias e mensagens não são afetadas. A próxima conexão recomeça do zero e demora mais."
+            "value" : "Isto para o Tor e apaga tudo o que ele guardou neste celular. Suas denúncias e mensagens não são afetadas. A próxima conexão recomeça do zero e demora mais."
           }
         },
         "ru" : {
@@ -133862,7 +133862,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この端末にTorが保存したものを削除します。次回の接続は最初からになり、時間がかかります。"
+            "value" : "このスマートフォンにTorが保存したものを削除します。次回の接続は最初からになり、時間がかかります。"
           }
         },
         "ko" : {
@@ -133874,7 +133874,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apaga o que o Tor guardou neste telefone. A próxima conexão recomeça do zero e demora mais."
+            "value" : "Apaga o que o Tor guardou neste celular. A próxima conexão recomeça do zero e demora mais."
           }
         },
         "ru" : {
@@ -136601,7 +136601,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "チャットはこのスマートフォンにありますが、以前のスマートフォンに消去を指示できませんでした。アカウントはまだそこに残っています。以前のスマートフォンでNyxを開いて消去するか、端末を初期化してください。"
+            "value" : "チャットはこのスマートフォンにありますが、以前のスマートフォンに消去を指示できませんでした。アカウントはまだそこに残っています。以前のスマートフォンでNyxを開いて消去するか、スマートフォンを初期化してください。"
           }
         },
         "ko" : {
@@ -140234,7 +140234,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette version de Nyx ne peut plus envoyer ni recevoir de messages. Vos anciennes conversations et l'export restent accessibles. Mettez à jour pour réutiliser Nyx."
+            "value" : "Cette version de Nyx ne peut plus envoyer ni recevoir de messages. Vos anciennes discussions et l'export restent accessibles. Mettez à jour pour réutiliser Nyx."
           }
         },
         "it" : {
@@ -142321,7 +142321,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "相手の端末で1回だけ開け、その後は削除されます。保存、共有、転送はできません。"
+            "value" : "相手のスマートフォンで1回だけ開け、その後は削除されます。保存、共有、転送はできません。"
           }
         },
         "ko" : {
@@ -142683,7 +142683,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关联到我的账户"
+            "value" : "关联到我的账号"
           }
         }
       }
@@ -143886,7 +143886,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L'organisation est informée que vous êtes parti. La conversation reste sur votre appareil, mais aucune des deux parties ne pourra plus rien envoyer."
+            "value" : "L'organisation est informée que vous êtes parti. La discussion reste sur votre appareil, mais aucune des deux parties ne pourra plus rien envoyer."
           }
         },
         "it" : {
@@ -144592,7 +144592,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "举报是发给新闻机构、非政府组织或其他机构的匿名消息。它通过 Tor 从一次性账户发出，该账户与你的 Nyx 账户没有关联，只有该机构能够阅读。"
+            "value" : "举报是发给新闻机构、非政府组织或其他机构的匿名消息。它通过 Tor 从一次性账号发出，该账号与你的 Nyx 账号没有关联，只有该机构能够阅读。"
           }
         }
       }
@@ -145546,7 +145546,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune conversation de signalement pour le moment"
+            "value" : "Aucune discussion de signalement pour le moment"
           }
         },
         "it" : {

@@ -230,7 +230,7 @@
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Nyx usa a rede local para enviar sua conta a um telefone novo, ou recebê-la de um antigo, pela mesma rede Wi-Fi. Os dois telefones se conectam diretamente e nada passa pela internet."
+            "value" : "O Nyx usa a rede local para enviar sua conta a um celular novo, ou recebê-la de um antigo, pela mesma rede Wi-Fi. Os dois celulars se conectam diretamente e nada passa pela internet."
           }
         },
         "ru" : {
@@ -248,7 +248,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx 使用本地网络，通过同一 Wi-Fi 将你的账户发送到新手机，或从旧手机接收。两部手机直接连接，任何内容都不经过互联网。"
+            "value" : "Nyx 使用本地网络，通过同一 Wi-Fi 将你的账号发送到新手机，或从旧手机接收。两部手机直接连接，任何内容都不经过互联网。"
           }
         }
       }

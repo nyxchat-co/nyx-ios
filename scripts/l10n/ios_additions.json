@@ -101,7 +101,7 @@
       "it": "L'ora del telefono sembra errata — impostala su automatico",
       "ja": "お使いのスマートフォンの時刻が正しくないようです — 自動に設定してください",
       "ko": "휴대폰 시간이 잘못된 것 같습니다 — 자동으로 설정하세요",
-      "pt": "A hora do seu telefone parece errada — defina-a como automática",
+      "pt": "A hora do seu celular parece errada — defina-a como automática",
       "ru": "Время на телефоне выглядит неверным — включите автоматическую настройку",
       "sr-Latn": "Vreme na telefonu izgleda pogrešno — podesite ga na automatski",
       "zh-Hans": "你手机的时间似乎不正确 — 请设置为自动"
@@ -187,14 +187,14 @@
       "en": "New contacts will use the normal mode. Your chats move back to your main account one at a time while Nyx is open, and get notifications and background calls again. Nyx servers will again be able to see that these contacts belong to one account. Whistles stay as they are.",
       "es": "Los contactos nuevos usarán el modo normal. Tus chats vuelven a tu cuenta principal de uno en uno mientras Nyx esté abierto, y recuperan las notificaciones y las llamadas en segundo plano. Los servidores de Nyx volverán a poder ver que estos contactos pertenecen a una misma cuenta. Los reportes se quedan como están.",
       "fa": "مخاطبان جدید از حالت عادی استفاده می‌کنند. گفتگوهای شما تا وقتی Nyx باز است یکی‌یکی به حساب اصلی‌تان برمی‌گردند و دوباره اعلان و تماس در پس‌زمینه دریافت می‌کنند. سرورهای Nyx دوباره می‌توانند ببینند که این مخاطبان به یک حساب تعلق دارند. گزارش‌ها همان‌طور که هستند می‌مانند.",
-      "fr": "Les nouveaux contacts utiliseront le mode normal. Vos conversations reviennent sur votre compte principal une par une tant que Nyx est ouvert, et retrouvent les notifications et les appels en arrière-plan. Les serveurs de Nyx pourront de nouveau voir que ces contacts appartiennent à un même compte. Les signalements restent tels quels.",
+      "fr": "Les nouveaux contacts utiliseront le mode normal. Vos discussions reviennent sur votre compte principal une par une tant que Nyx est ouvert, et retrouvent les notifications et les appels en arrière-plan. Les serveurs de Nyx pourront de nouveau voir que ces contacts appartiennent à un même compte. Les signalements restent tels quels.",
       "it": "I nuovi contatti useranno la modalità normale. Le tue chat tornano sul tuo account principale una alla volta finché Nyx è aperto, e riottengono notifiche e chiamate in background. I server di Nyx potranno di nuovo vedere che questi contatti appartengono a un solo account. Le segnalazioni restano come sono.",
       "ja": "新しい連絡先は通常モードを使います。チャットは Nyx を開いている間に 1 件ずつメインアカウントへ戻り、通知とバックグラウンド通話が再び使えるようになります。Nyx のサーバーは、これらの連絡先が 1 つのアカウントに属していることを再び確認できるようになります。通報 はそのままです。",
       "ko": "새 연락처는 일반 모드를 사용합니다. 채팅은 Nyx가 열려 있는 동안 하나씩 메인 계정으로 돌아오며, 알림과 백그라운드 통화를 다시 받습니다. Nyx 서버는 이 연락처들이 한 계정에 속한다는 것을 다시 볼 수 있게 됩니다. 신고는 그대로 유지됩니다.",
       "pt": "Os novos contatos usarão o modo normal. As suas conversas voltam à conta principal uma de cada vez enquanto o Nyx estiver aberto, e voltam a receber notificações e chamadas em segundo plano. Os servidores do Nyx voltarão a poder ver que estes contatos pertencem a uma só conta. As denúncias ficam como estão.",
       "ru": "Новые контакты будут использовать обычный режим. Ваши чаты возвращаются на основной аккаунт по одному, пока Nyx открыт, и снова получают уведомления и фоновые звонки. Серверы Nyx снова смогут видеть, что эти контакты принадлежат одному аккаунту. Обращения остаются как есть.",
       "sr-Latn": "Novi kontakti koristiće običan režim. Vaši razgovori se vraćaju na glavni nalog jedan po jedan dok je Nyx otvoren i ponovo dobijaju obaveštenja i pozive u pozadini. Nyx serveri će ponovo moći da vide da ovi kontakti pripadaju jednom nalogu. Whistle ostaju kakvi jesu.",
-      "zh-Hans": "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账户，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账户。举报保持不变。"
+      "zh-Hans": "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账号，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账号。举报保持不变。"
     }
   },
   "max_anon_preparing": {
@@ -745,7 +745,7 @@
       "en": "Open Nyx to choose a conversation",
       "es": "Abre Nyx para elegir una conversación",
       "fa": "برای انتخاب گفتگو، Nyx را باز کنید",
-      "fr": "Ouvrez Nyx pour choisir une conversation",
+      "fr": "Ouvrez Nyx pour choisir une discussion",
       "it": "Apri Nyx per scegliere una conversazione",
       "ja": "Nyx を開いて会話を選んでください",
       "ko": "Nyx를 열어 대화를 선택하세요",
@@ -1015,7 +1015,7 @@
       "en": "Tap the notification or open Nyx to choose a conversation",
       "es": "Toca la notificación o abre Nyx para elegir una conversación",
       "fa": "برای انتخاب گفتگو، روی اعلان بزنید یا Nyx را باز کنید",
-      "fr": "Touchez la notification ou ouvrez Nyx pour choisir une conversation",
+      "fr": "Touchez la notification ou ouvrez Nyx pour choisir une discussion",
       "it": "Tocca la notifica o apri Nyx per scegliere una conversazione",
       "ja": "通知をタップするか、Nyx を開いて会話を選んでください",
       "ko": "알림을 탭하거나 Nyx를 열어 대화를 선택하세요",
