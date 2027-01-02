@@ -140,15 +140,17 @@ struct SeekTrackGesture: Equatable {
   static let longPressDelay: Duration = .milliseconds(500)
 
   private var phase = Phase.idle
+  private var downAt = ContinuousClock.Instant.now
   private var startX: CGFloat = 0
   private var last: Float = 0
 
   /// Whether a finger holds the track.
   var isActive: Bool { phase != .idle }
 
-  mutating func down(x: CGFloat) -> [Event] {
+  mutating func down(x: CGFloat, at time: ContinuousClock.Instant = .now) -> [Event] {
     guard phase == .idle else { return [] }
     phase = .pending
+    downAt = time
     startX = x
     return []
   }
@@ -178,6 +180,14 @@ struct SeekTrackGesture: Equatable {
     guard phase == .pending else { return [] }
     phase = .longPressed
     return [.longPress]
+  }
+
+  /// Asked before a move and a lift, where the note has a long press: once its time has passed, the
+  /// press is a long press even if the timer has not run yet. The row's own press may have selected
+  /// the message by then, which moves the bubble under a finger that did not move.
+  mutating func held(at time: ContinuousClock.Instant = .now, longPresses: Bool) -> [Event] {
+    guard longPresses, downAt.duration(to: time) >= Self.longPressDelay else { return [] }
+    return longPressElapsed()
   }
 
   /// The finger lifted at `x`.
@@ -265,12 +275,14 @@ struct SeekTrack<Content: View>: View {
                 dispatch(touch.down(x: value.startLocation.x))
                 startLongPressTimer()
               }
+              dispatch(touch.held(longPresses: onLongPress != nil))
               dispatch(
                 touch.move(
                   x: value.location.x, dy: value.translation.height, width: width, rtl: rtl))
             }
             .onEnded { value in
               longPressTimer?.cancel()
+              dispatch(touch.held(longPresses: onLongPress != nil))
               dispatch(touch.up(x: value.location.x, width: width, rtl: rtl))
               rowDragClaim.release()
             }

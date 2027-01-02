@@ -34,15 +34,16 @@ struct AttachmentTileModel: Equatable {
 
   /// The tile `item` draws. `playback` is its voice note's, when it is the one open; `failure` is
   /// why its picture did not decode, once it did not. `selects` says its message can be selected,
-  /// which the long press then does.
+  /// which the long press then does; while `selecting` the row takes every touch, and the long press
+  /// has no name for VoiceOver.
   static func of(
     _ item: AttachmentUi, playback: PlaybackUi? = nil, failure: AttachmentStatus? = nil,
-    selects: Bool = false
+    selects: Bool = false, selecting: Bool = false
   )
     -> AttachmentTileModel
   {
     let exportLabel = L10n.string(.chatMoreOptions)
-    let selectLabel = selects ? L10n.string(.chatMessageSelectAction) : nil
+    let selectLabel = selects && !selecting ? L10n.string(.chatMessageSelectAction) : nil
     let gestures: TileGestures
     let control: TileControl?
     var status = item.status
@@ -51,20 +52,21 @@ struct AttachmentTileModel: Equatable {
       gestures = TileGestures(
         item: item, tap: item.actions.contains(.open) && failure == nil ? .open : nil,
         tapLabel: L10n.string(.attachmentActionOpenPhoto), exportLabel: exportLabel,
-        selectLabel: selectLabel)
+        selects: selects, selectLabel: selectLabel)
       control = failure == nil ? overlayControl(item) : nil
       status = failure ?? item.status
     case .video:
       gestures = TileGestures(
         item: item, tap: item.actions.contains(.open) ? .open : nil,
         tapLabel: L10n.string(.attachmentActionOpenVideo), exportLabel: exportLabel,
-        selectLabel: selectLabel)
+        selects: selects, selectLabel: selectLabel)
       control = overlayControl(item)
     case .voice:
       // The long press sits beside the play control, so it never also starts the note
       gestures =
         TileGestures(
-          item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selectLabel: selectLabel
+          item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selects: selects,
+          selectLabel: selectLabel
         )
         .longPressOnly
       let isPlaying = playback?.isPlaying == true
@@ -82,8 +84,8 @@ struct AttachmentTileModel: Equatable {
       }
     case .file:
       gestures = TileGestures(
-        item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selectLabel: selectLabel,
-        tapExports: true)
+        item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selects: selects,
+        selectLabel: selectLabel, tapExports: true)
       if let progress = item.progress {
         control = .ring(progress: progress, cancel: cancelDownload(item))
       } else if item.actions.contains(.download) {
@@ -149,11 +151,13 @@ extension EnvironmentValues {
   /// Starts the selection of the message the tiles below are in, with the item as the pressed one.
   /// `SelectableMessage` sets it; nil where a message cannot be selected.
   @Entry var selectAttachment: AttachmentSelect?
+  /// Messages are being picked in the chat.
+  @Entry var isSelectingMessages = false
 }
 
 /// A tile's tap and long press: nyx-android's `Modifier.tileGestures`. `tap` on a tap when the item
-/// offers it. The long press selects the item's message where `selectLabel` is given, whatever the
-/// item offers; elsewhere it raises the export menu of an item that offers
+/// offers it. The long press selects the item's message where `selects`, whatever the item offers,
+/// under the name `selectLabel`; elsewhere it raises the export menu of an item that offers
 /// `AttachmentAction.export`. With `tapExports`, which a file card sets since nothing opens it in
 /// the app, a tap raises the menu.
 struct TileGestures: Equatable {
@@ -168,7 +172,7 @@ struct TileGestures: Equatable {
 
   init(
     item: AttachmentUi, tap: AttachmentAction?, tapLabel: String?, exportLabel: String,
-    selectLabel: String? = nil, tapExports: Bool = false
+    selects: Bool = false, selectLabel: String? = nil, tapExports: Bool = false
   ) {
     let canExport = item.actions.contains(.export)
     if tap == nil && tapExports && canExport {
@@ -178,7 +182,7 @@ struct TileGestures: Equatable {
       self.tap = tap
       self.tapLabel = tap != nil ? tapLabel : nil
     }
-    if let selectLabel {
+    if selects {
       longPress = .select
       longPressLabel = selectLabel
     } else {

@@ -36,6 +36,45 @@ private struct RowHost: View {
   }
 }
 
+/// What a tile under a selectable row reads from its environment.
+@MainActor
+@Observable
+private final class TileProbe {
+  var selecting = false
+  @ObservationIgnored var select: AttachmentSelect?
+  @ObservationIgnored var isSelecting: Bool?
+  @ObservationIgnored var started: [String?] = []
+
+  func read(_ select: AttachmentSelect?, _ selecting: Bool) {
+    self.select = select
+    isSelecting = selecting
+  }
+}
+
+private struct TileStandIn: View {
+  let probe: TileProbe
+  @Environment(\.selectAttachment) private var selectAttachment
+  @Environment(\.isSelectingMessages) private var isSelectingMessages
+
+  var body: some View {
+    let _ = probe.read(selectAttachment, isSelectingMessages)
+    Text("a tile")
+  }
+}
+
+private struct SelectableHost: View {
+  let probe: TileProbe
+
+  var body: some View {
+    let start = { @MainActor @Sendable [probe] (attachmentId: String?) in
+      probe.started.append(attachmentId)
+    }
+    SelectableMessage(
+      selecting: probe.selecting, selected: false, onStart: start, onToggle: {},
+      content: { TileStandIn(probe: probe) })
+  }
+}
+
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct RowIdentityTests {
@@ -97,5 +136,23 @@ struct RowIdentityTests {
 
     #expect(probe.appeared == 1)
     #expect(probe.disappeared == 0)
+  }
+
+  @Test("a tile in a selectable row selects its message with its item, also while picking")
+  func aTileReachesTheSelection() async throws {
+    let probe = TileProbe()
+    let window = UIWindow(frame: CGRect(origin: .zero, size: Self.size))
+    window.rootViewController = UIHostingController(rootView: SelectableHost(probe: probe))
+    window.makeKeyAndVisible()
+    defer { Self.close(window) }
+    #expect(await waitUntil { probe.isSelecting == false })
+
+    let select = try #require(probe.select)
+    select(ChatFixture.attachmentUi(.available, isOwn: false, kind: .voice))
+    #expect(probe.started == [ChatFixture.attachmentUi(.available, isOwn: false, kind: .voice).id])
+
+    probe.selecting = true
+    #expect(await waitUntil { probe.isSelecting == true })
+    #expect(probe.select != nil)
   }
 }

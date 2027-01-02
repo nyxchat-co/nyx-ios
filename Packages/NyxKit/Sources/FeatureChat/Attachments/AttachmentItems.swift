@@ -80,10 +80,11 @@ struct ImageTile: View {
   @State private var decoded = false
   @State private var failure: AttachmentStatus?
   @Environment(\.selectAttachment) private var selectAttachment
+  @Environment(\.isSelectingMessages) private var isSelectingMessages
 
   var body: some View {
     let model = AttachmentTileModel.of(
-      item, failure: failure, selects: selectAttachment != nil)
+      item, failure: failure, selects: selectAttachment != nil, selecting: isSelectingMessages)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       PictureFrame(
@@ -140,9 +141,11 @@ struct VideoTile: View {
 
   @Environment(\.nyxTheme) private var theme
   @Environment(\.selectAttachment) private var selectAttachment
+  @Environment(\.isSelectingMessages) private var isSelectingMessages
 
   var body: some View {
-    let model = AttachmentTileModel.of(item, selects: selectAttachment != nil)
+    let model = AttachmentTileModel.of(
+      item, selects: selectAttachment != nil, selecting: isSelectingMessages)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       PictureFrame(
@@ -215,9 +218,11 @@ private struct VoiceTile: View {
   @State private var dragFraction: Float?
   @Environment(\.locale) private var locale
   @Environment(\.selectAttachment) private var selectAttachment
+  @Environment(\.isSelectingMessages) private var isSelectingMessages
 
   var body: some View {
-    let model = AttachmentTileModel.of(item, playback: playback, selects: selectAttachment != nil)
+    let model = AttachmentTileModel.of(
+      item, playback: playback, selects: selectAttachment != nil, selecting: isSelectingMessages)
     let voice = VoiceTileModel.of(
       item, playback: playback, dragFraction: dragFraction, locale: locale)
     let readout = voice.readout
@@ -292,9 +297,11 @@ private struct FileTile: View {
   let onAction: (AttachmentUi, AttachmentAction) -> Void
 
   @Environment(\.selectAttachment) private var selectAttachment
+  @Environment(\.isSelectingMessages) private var isSelectingMessages
 
   var body: some View {
-    let model = AttachmentTileModel.of(item, selects: selectAttachment != nil)
+    let model = AttachmentTileModel.of(
+      item, selects: selectAttachment != nil, selecting: isSelectingMessages)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       HStack(spacing: NyxDimensions.spacingSmall) {

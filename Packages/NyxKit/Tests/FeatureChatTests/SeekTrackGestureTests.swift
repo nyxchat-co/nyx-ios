@@ -11,6 +11,46 @@ import Testing
 struct SeekTrackGestureTests {
   private let width: CGFloat = 200
 
+  @Test("a lift or a move past the long-press time is a long press, though the timer has not run")
+  func heldPastTheTimeBeforeTheTimer() {
+    let down = ContinuousClock.Instant.now
+    let late = down.advanced(by: .milliseconds(510))
+
+    var lifted = SeekTrackGesture()
+    _ = lifted.down(x: 50, at: down)
+    #expect(lifted.held(at: late, longPresses: true) == [.longPress])
+    #expect(lifted.up(x: 50, width: width, rtl: false).isEmpty)
+
+    // The bubble moved under the finger as the message was selected
+    var shifted = SeekTrackGesture()
+    _ = shifted.down(x: 50, at: down)
+    #expect(shifted.held(at: late, longPresses: true) == [.longPress])
+    #expect(shifted.move(x: 90, width: width, rtl: false).isEmpty)
+    #expect(shifted.up(x: 90, width: width, rtl: false).isEmpty)
+  }
+
+  @Test("a drag begun in time still scrubs, and a note with no long press seeks however long")
+  func notALongPress() {
+    let down = ContinuousClock.Instant.now
+    let late = down.advanced(by: .seconds(2))
+
+    var dragged = SeekTrackGesture()
+    _ = dragged.down(x: 50, at: down)
+    _ = dragged.move(x: 100, width: width, rtl: false)
+    #expect(dragged.held(at: late, longPresses: true).isEmpty)
+    #expect(dragged.up(x: 100, width: width, rtl: false) == [.preview(nil), .seek(0.5)])
+
+    var plain = SeekTrackGesture()
+    _ = plain.down(x: 50, at: down)
+    #expect(plain.held(at: late, longPresses: false).isEmpty)
+    #expect(plain.up(x: 50, width: width, rtl: false) == [.seek(0.25)])
+
+    var quick = SeekTrackGesture()
+    _ = quick.down(x: 50, at: down)
+    #expect(quick.held(at: down.advanced(by: .milliseconds(100)), longPresses: true).isEmpty)
+    #expect(quick.up(x: 50, width: width, rtl: false) == [.seek(0.25)])
+  }
+
   @Test("a tap seeks where it landed")
   func tap() {
     var gesture = SeekTrackGesture()

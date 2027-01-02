@@ -170,6 +170,10 @@ struct AttachmentExportUiTests {
       let named = TileAccessibility(gestures).namedAction
       #expect(named == .init(label: "Select message", action: .select))
     }
+    // While messages are picked the row takes every touch, and the tile offers no "Select"
+    let picking = AttachmentTileModel.of(Self.photo, selects: true, selecting: true).gestures
+    #expect(picking.longPress == .select)
+    #expect(TileAccessibility(picking).namedAction == nil)
     // A file card's tap still raises the menu
     #expect(AttachmentTileModel.of(Self.file, selects: true).gestures.tap == .export)
     // A picture that did not decode is selected the same way

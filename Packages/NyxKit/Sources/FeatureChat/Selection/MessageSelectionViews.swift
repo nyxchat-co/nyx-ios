@@ -133,6 +133,7 @@ struct SelectableMessage<Content: View>: View {
         .frame(maxWidth: .infinity)
         // Set while selecting too, so a tile keeps its gesture through the press that starts it
         .environment(\.selectAttachment) { [onStart] item in onStart(item.id) }
+        .environment(\.isSelectingMessages, selecting)
     }
     .overlay {
       if selecting {
@@ -158,8 +159,12 @@ private struct RowLongPress: ViewModifier {
   func body(content: Content) -> some View {
     content
       .contentShape(Rectangle())
-      // Simultaneous, so a drag that starts on a row still scrolls the list
-      .simultaneousGesture(LongPressGesture().onEnded { _ in onStart() }, isEnabled: enabled)
+      // Simultaneous, so a drag that starts on a row still scrolls the list. A finger that moves as
+      // far as a voice note's track counts as a drag is no press, so it does not select and seek
+      .simultaneousGesture(
+        LongPressGesture(maximumDistance: SeekTrackGesture.slop).onEnded { _ in onStart() },
+        isEnabled: enabled
+      )
       .accessibilityActions {
         if enabled {
           Button(L10n.string(.chatMessageSelectAction), action: onStart)
