@@ -481,8 +481,11 @@ struct ChatMessageList: View {
     if let selection, MessageSelectionRules.isSelectable(message) {
       let picked = selection.state.selectedIds.contains { KotlinText.equals($0, message.id) }
       let toggle = { selection.toggle(message.id) }
+      let start = { @MainActor @Sendable (attachmentId: String?) in
+        selection.start(message.id, attachmentId: attachmentId)
+      }
       SelectableMessage(
-        selecting: selecting, selected: picked, onStart: toggle, onToggle: toggle
+        selecting: selecting, selected: picked, onStart: start, onToggle: toggle
       ) { bubble }
     } else {
       bubble

@@ -117,8 +117,8 @@ struct PendingVoiceNotePlayerModel: Equatable {
 /// How a touch on a voice note's track is told apart, one finger from its press to its lift:
 /// nyx-android's `SeekTrack` pointer loop, apart from the view so it can be driven touch by touch.
 /// A tap seeks where it lands; a drag follows the finger and seeks where it lifts; a press held
-/// past the long-press time, when the note has an export menu, raises that menu and does nothing
-/// else, even if the finger then moves. A press that goes more up and down than across before it
+/// past the long-press time, when the note has a long press, does that and nothing else, even if
+/// the finger then moves. A press that goes more up and down than across before it
 /// is a drag is the chat list's scroll: the track gives it up for good and seeks nowhere, as
 /// Android's loop cancels once the list has consumed the move.
 struct SeekTrackGesture: Equatable {
@@ -227,8 +227,8 @@ enum SeekTrackAdjustment {
 /// adjustable control.
 ///
 /// `stateText` is what a screen reader says about the value, the time; nil while the note plays.
-/// `onLongPress` is the export menu, when the note has one: the track takes the long press from
-/// the column around it, so it hands it on.
+/// `onLongPress` is the tile's long press, when it has one: the track takes it from the column
+/// around it, so it hands it on.
 ///
 /// The track keeps its horizontal drag from the row's swipe to reply: it claims the touch
 /// (`EnvironmentValues.rowDragClaim`) from its first move to its lift.

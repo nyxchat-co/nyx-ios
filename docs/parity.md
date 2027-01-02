@@ -3203,7 +3203,10 @@ Each entry: what Android does, what iOS does instead, and why.
   The picker and Edit are in the selection mode, as on Android: a long press on a bubble selects
   it, the picker stands above the action bar while exactly one message that takes a reaction is
   selected, and Edit is a button of the bar for exactly one text of ours
-  (`MessageSelectionRules.reactionTarget`, `editTarget`).
+  (`MessageSelectionRules.reactionTarget`, `editTarget`). A long press on an attachment tile
+  selects its message too and keeps the pressed item: Save and Share follow Forward in the bar for
+  that item, or for the only exportable one of the message (`exportTarget`), as far as its export
+  menu lists them, and run the menu's own path.
   `L10nKey` and the string catalogue gained the ten strings of the commit.
 
 - **Welcome on a small phone.** The page follows the safe area instead of the fixed 53 and 80
@@ -5703,8 +5706,8 @@ Each entry: what Android does, what iOS does instead, and why.
     window jumps to it, and a deleted original is not tappable (see Swipe to reply).
   - The 51c9826 log lines of a voice note or an attachment send that stopped carry the kind of
     error, its field and the refusal, and never a value (`ChatViewModelWindowTests`).
-- **Chat context menus.** Android's bubbles take no long press but on a received attachment, which
-  raises its export menu, as on iOS; iOS adds none. The debug-only composer action is a SwiftUI `Menu` over
+- **Chat context menus.** iOS adds none: a long press on a bubble, an attachment tile included,
+  selects the message. The debug-only composer action is a SwiftUI `Menu` over
   the system's file importer where Android draws a `DropdownMenu` over `GetContent`; it has not
   been run on a device.
 - **In-conversation search.** The search is Android's (`eeee227`): the menu's Search row replaces
@@ -6256,7 +6259,8 @@ Each entry: what Android does, what iOS does instead, and why.
   `SetProgress` is VoiceOver's adjustable action here, in steps of a tenth of the note
   (`SeekTrackAdjustment`); a touch on the track is `SeekTrackGesture`, where a tap seeks, a drag
   past the slop follows the finger and seeks where it lifts, and a press held past the long-press
-  time raises the export menu and seeks nowhere. A press that goes more up and down than across
+  time selects the message, or raises the export menu where it cannot be selected, and seeks
+  nowhere. A press that goes more up and down than across
   before the slop is the list's scroll and seeks nowhere on the lift, as Android's loop cancels
   once the list consumed the move. The track claims its touch from the row's swipe to reply
   (`EnvironmentValues.rowDragClaim`, `SwipeToReplyDrag.claim()`), as Android's `swipeToReply` gives

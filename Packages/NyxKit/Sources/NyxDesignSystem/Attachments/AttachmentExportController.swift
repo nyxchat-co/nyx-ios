@@ -164,9 +164,7 @@ public final class AttachmentExportController {
       guard let self else { return }
       guard case .offered(let options) = try await exportAttachment(.options(attachmentId: item.id))
       else { return }
-      let actions = Self.menuOrder.filter {
-        options.actions.contains($0) && ($0 != .save || options.save != nil)
-      }
+      let actions = Self.listed(options)
       if actions.isEmpty {
         log.debug("Nothing to export")
         return
@@ -176,6 +174,29 @@ public final class AttachmentExportController {
       state.menu = ExportMenuUi(
         item: item, actions: actions, warning: options.warning, save: options.save)
       deferredChoice = preselected
+    }
+  }
+
+  /// What the menu of `item` would list, for a screen that has its own buttons for those actions;
+  /// empty for an item that offers nothing, and when it cannot be read.
+  public func offered(_ item: AttachmentUi) async -> [ExportAction] {
+    guard item.actions.contains(.export) else { return [] }
+    do {
+      guard case .offered(let options) = try await exportAttachment(.options(attachmentId: item.id))
+      else { return [] }
+      return Self.listed(options)
+    } catch is CancellationError {
+      return []
+    } catch {
+      log.warning("Export options not read: \(errorTypeName(error))")
+      return []
+    }
+  }
+
+  /// The actions of `options` in the menu's order; a save only with the document it creates.
+  private static func listed(_ options: ExportOptions) -> [ExportAction] {
+    menuOrder.filter {
+      options.actions.contains($0) && ($0 != .save || options.save != nil)
     }
   }
 

@@ -629,12 +629,27 @@ public struct ChatScreen: View {
         },
         onMore: { emojiPickerTarget = target.id })
     }
+    let target = exportTarget(model.state, state)
+    let export = viewModel.attachmentExport
     MessageActionBar(
       picker: picker,
       actions: MessageSelectionRules.actionsOf(
         chosen, in: state.conversation, canReply: state.canReply, isOwn: isOwn(state),
-        pinnedIds: viewModel.pins.pinnedIds, takesActions: state.takesActions),
-      onAction: { act($0, selection: model, state) })
+        pinnedIds: viewModel.pins.pinnedIds, takesActions: state.takesActions,
+        exports: model.state.exports(of: target)),
+      onAction: { act($0, selection: model, state) }
+    )
+    .task(id: target?.id) {
+      await model.offerExports(of: target) { await export.offered($0) }
+    }
+  }
+
+  private func exportTarget(_ selectionState: MessageSelectionState, _ state: ChatUiState)
+    -> AttachmentUi?
+  {
+    MessageSelectionRules.exportTarget(
+      selected(selectionState, state), pressed: selectionState.pressedAttachmentId,
+      canExport: state.canExportAttachments, isWhistle: state.isWhistle, isOwn: isOwn(state))
   }
 
   /// A double tap on a bubble: what the setting says, through the same check and path as the
@@ -748,6 +763,12 @@ public struct ChatScreen: View {
       }
       model.clear()
     case .forward: model.openForward()
+    case .save:
+      model.export(
+        .save, of: exportTarget(model.state, state), through: viewModel.attachmentExport)
+    case .share:
+      model.export(
+        .share, of: exportTarget(model.state, state), through: viewModel.attachmentExport)
     case .pin: pinSheetTarget = selected(model.state, state).first?.id
     case .unpin:
       if let target = selected(model.state, state).first {

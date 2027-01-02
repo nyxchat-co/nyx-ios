@@ -1,3 +1,4 @@
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 
@@ -7,6 +8,8 @@ enum MessageAction: CaseIterable {
   case selectText
   case edit
   case forward
+  case save
+  case share
   case pin
   case unpin
   case remind
@@ -27,6 +30,8 @@ enum MessageAction: CaseIterable {
 /// - **React** is the picker above the bar, offered for exactly one message that `ReactionRules`
 ///   takes a reaction to (`reactionTarget`); it is not an action of the bar.
 /// - **Forward** is offered when `ForwardRules` takes every message and the chat they are in.
+/// - **Save** and **Share** are offered for exactly one message, for the attachment `exportTarget`
+///   names, each only when its export menu lists it.
 /// - **Pin** is offered for exactly one message that `PinRules` lets be pinned, **Unpin** for one
 ///   that is pinned already.
 /// - **Remind me** is offered for exactly one note of the Note to self chat that has no reminder
@@ -42,7 +47,8 @@ enum MessageSelectionRules {
   /// `isOwn` says whether a message is one we sent, which decides Edit together with `canReply`.
   static func actionsOf(
     _ selected: [Message], in conversation: Conversation?, canReply: Bool,
-    isOwn: (Message) -> Bool, pinnedIds: Set<String> = [], takesActions: Bool = true
+    isOwn: (Message) -> Bool, pinnedIds: Set<String> = [], takesActions: Bool = true,
+    exports: [ExportAction] = []
   ) -> [MessageAction] {
     if selected.isEmpty { return [] }
     var actions: [MessageAction] = []
@@ -52,6 +58,10 @@ enum MessageSelectionRules {
       actions.append(.edit)
     }
     if canForward(selected, from: conversation) { actions.append(.forward) }
+    if selected.count == 1 {
+      if exports.contains(.save) { actions.append(.save) }
+      if exports.contains(.share) { actions.append(.share) }
+    }
     if takesActions, selected.count == 1, let only = selected.first {
       if pinnedIds.contains(only.id) {
         if PinRules.canUnpin(in: conversation) { actions.append(.unpin) }
@@ -66,6 +76,29 @@ enum MessageSelectionRules {
     }
     actions.append(.delete)
     return actions
+  }
+
+  /// The attachment Save and Share act on, when one message is selected: the one pressed, or, for a
+  /// press beside the tiles, the only one of the message that can be exported.
+  static func exportTarget(
+    _ selected: [Message], pressed: String?, canExport: Bool, isWhistle: Bool,
+    isOwn: (Message) -> Bool
+  ) -> AttachmentUi? {
+    guard selected.count == 1, let only = selected.first, !only.isDeleted, !only.viewOnce,
+      let media = mediaSummary(
+        only, isOwn: isOwn(only), canExport: canExport, isWhistle: isWhistle)
+    else { return nil }
+    return attachmentToExport(pressed: pressed, items: media.items)
+  }
+
+  /// nyx-android's `attachmentToSave`: the pressed item if it can be exported, else, with none
+  /// pressed, the only one of `items` that can.
+  static func attachmentToExport(pressed: String?, items: [AttachmentUi]) -> AttachmentUi? {
+    if let pressed {
+      return items.first { KotlinText.equals($0.id, pressed) && $0.actions.contains(.export) }
+    }
+    let exportable = items.filter { $0.actions.contains(.export) }
+    return exportable.count == 1 ? exportable[0] : nil
   }
 
   /// The message Edit acts on: the only one selected, when the composer takes an edit and

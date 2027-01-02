@@ -39,6 +39,36 @@ struct MessageSelectionViewModelTests {
     #expect(viewModel.state == MessageSelectionState())
   }
 
+  @Test(
+    "a press on a tile selects its message once and keeps the attachment, whichever press is first",
+    arguments: [[nil, "photo"], ["photo", nil]] as [[String?]])
+  func pressOnATile(_ presses: [String?]) {
+    for attachmentId in presses { viewModel.start("a", attachmentId: attachmentId) }
+
+    #expect(viewModel.state.selectedIds == ["a"])
+    #expect(viewModel.state.pressedAttachmentId == "photo")
+  }
+
+  @Test("forgets the pressed attachment once the selection is not that one message")
+  func forgetsThePressed() {
+    viewModel.start("a", attachmentId: "photo")
+    viewModel.toggle("b")
+    viewModel.toggle("b")
+    #expect(viewModel.state.selectedIds == ["a"])
+    #expect(viewModel.state.pressedAttachmentId == nil)
+
+    viewModel.clear()
+    viewModel.start("a", attachmentId: "photo")
+    viewModel.toggle("a")
+    #expect(viewModel.state == MessageSelectionState())
+
+    // A press on another message's tile while one is selected changes nothing
+    viewModel.start("a")
+    viewModel.start("b", attachmentId: "other")
+    #expect(viewModel.state.selectedIds == ["a"])
+    #expect(viewModel.state.pressedAttachmentId == nil)
+  }
+
   @Test("keeps the order of the taps, and leaves selection on clear with its sheets closed")
   func orderAndClear() {
     select(["x", "y", "z"])

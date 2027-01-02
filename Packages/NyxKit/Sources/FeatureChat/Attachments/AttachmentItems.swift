@@ -65,9 +65,9 @@ struct AttachmentItems: View {
 
 /// A picture: the thumbnail blurred under it until the content decodes, then the content alone
 /// (the attachments protocol: a thumbnail is not bound to the content, so it never stands in for
-/// one that is here). A tap opens the viewer once the item is readable, and a long press on a
-/// received one raises its export menu; a remote item carries the Download control and its size
-/// instead. As a `cell` of an album it fills the slot the grid gives it, says its place in the
+/// one that is here). A tap opens the viewer once the item is readable, and a long press selects
+/// the message, or raises the export menu where it cannot be selected; a remote item carries the
+/// Download control and its size as well. As a `cell` of an album it fills the slot the grid gives it, says its place in the
 /// album, and has no line under it: a problem shows as a badge, and the album says it once.
 struct ImageTile: View {
   let item: AttachmentUi
@@ -79,9 +79,11 @@ struct ImageTile: View {
 
   @State private var decoded = false
   @State private var failure: AttachmentStatus?
+  @Environment(\.selectAttachment) private var selectAttachment
 
   var body: some View {
-    let model = AttachmentTileModel.of(item, failure: failure)
+    let model = AttachmentTileModel.of(
+      item, failure: failure, selects: selectAttachment != nil)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       PictureFrame(
@@ -125,7 +127,8 @@ struct ImageTile: View {
 
 /// A video: its poster frame blurred, the play triangle over it and its length in the corner. A tap
 /// opens the viewer, while the download is still running too; a long
-/// press on a received one that is here raises its export menu. As a `cell` of an album
+/// press selects the message, or raises the export menu where it cannot be selected. As a `cell` of
+/// an album
 /// it fills its slot and says its place in the album, as `ImageTile` does.
 struct VideoTile: View {
   let item: AttachmentUi
@@ -136,9 +139,10 @@ struct VideoTile: View {
   var meta: MediaMeta?
 
   @Environment(\.nyxTheme) private var theme
+  @Environment(\.selectAttachment) private var selectAttachment
 
   var body: some View {
-    let model = AttachmentTileModel.of(item)
+    let model = AttachmentTileModel.of(item, selects: selectAttachment != nil)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       PictureFrame(
@@ -196,7 +200,7 @@ struct VideoTile: View {
 /// while a finger is down the time follows it and the note moves when it lifts. Once the note is
 /// open the speed chip sits at the end of the row. A remote one shows the Download control in the
 /// same place; one still moving shows the ring, with the stop on it while it downloads. A long
-/// press on the track of a received one that is here raises its export menu.
+/// press on the track selects the message, or raises the export menu where it cannot be selected.
 private struct VoiceTile: View {
   let item: AttachmentUi
   let onBubble: NyxColor
@@ -210,9 +214,10 @@ private struct VoiceTile: View {
   /// then.
   @State private var dragFraction: Float?
   @Environment(\.locale) private var locale
+  @Environment(\.selectAttachment) private var selectAttachment
 
   var body: some View {
-    let model = AttachmentTileModel.of(item, playback: playback)
+    let model = AttachmentTileModel.of(item, playback: playback, selects: selectAttachment != nil)
     let voice = VoiceTileModel.of(
       item, playback: playback, dragFraction: dragFraction, locale: locale)
     let readout = voice.readout
@@ -229,7 +234,9 @@ private struct VoiceTile: View {
             stateText: readout.stateText,
             onPreview: { dragFraction = $0 },
             onSeek: { onSeek(item, $0) },
-            onLongPress: model.gestures.longPress.map { action in { onAction(item, action) } }
+            onLongPress: model.gestures.longPress.map { press in
+              { press.perform(on: item, onAction: onAction, onSelect: selectAttachment) }
+            }
           ) {
             if let waveform = item.waveform {
               WaveformBars(levels: waveform, progress: readout.fraction, onBubble: onBubble)
@@ -253,11 +260,13 @@ private struct VoiceTile: View {
             }
           }
           .accessibilityElement(children: .combine)
-          .tileAccessibility(model.gestures, item: item, onAction: onAction)
+          .tileAccessibility(
+            model.gestures, item: item, onAction: onAction, onSelect: selectAttachment)
         }
         .frame(maxWidth: .infinity)
         // The long press sits beside the play control, so it never also starts the note
-        .tileTouches(model.gestures, item: item, onAction: onAction)
+        .tileTouches(
+          model.gestures, item: item, onAction: onAction, onSelect: selectAttachment)
 
         // Its own slot at the end of the row, so the bubble keeps its width; only the track gives
         // way
@@ -274,16 +283,18 @@ private struct VoiceTile: View {
 
 /// A file: a card with the document glyph, the name and the size and type; the type is what the
 /// bytes were recognised as when that is not what the sender claimed. Nothing renders documents in
-/// the app, so a tap on a received card that is here raises its export menu, as a long
-/// press does; a remote one carries the Download control, one still coming the ring with the stop
-/// on it.
+/// the app, so a tap on a received card that is here raises its export menu; a long press selects
+/// the message, or raises the menu too where it cannot be selected. A remote one carries the
+/// Download control, one still coming the ring with the stop on it.
 private struct FileTile: View {
   let item: AttachmentUi
   let onBubble: NyxColor
   let onAction: (AttachmentUi, AttachmentAction) -> Void
 
+  @Environment(\.selectAttachment) private var selectAttachment
+
   var body: some View {
-    let model = AttachmentTileModel.of(item)
+    let model = AttachmentTileModel.of(item, selects: selectAttachment != nil)
 
     VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing) {
       HStack(spacing: NyxDimensions.spacingSmall) {
@@ -316,7 +327,8 @@ private struct FileTile: View {
           .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
-        .tileGestures(model.gestures, item: item, onAction: onAction)
+        .tileGestures(
+          model.gestures, item: item, onAction: onAction, onSelect: selectAttachment)
 
         TileControlView(control: model.control, item: item, onBubble: onBubble, onAction: onAction)
       }
@@ -363,6 +375,8 @@ private struct PictureFrame<Content: View, Overlay: View>: View {
   @ViewBuilder let content: () -> Content
   @ViewBuilder let overlay: () -> Overlay
 
+  @Environment(\.selectAttachment) private var selectAttachment
+
   var body: some View {
     ZStack {
       ZStack {
@@ -377,12 +391,13 @@ private struct PictureFrame<Content: View, Overlay: View>: View {
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(label ?? "")
       .accessibilityHidden(label == nil && gestures.tap == nil && gestures.longPress == nil)
-      .tileAccessibility(gestures, item: item, onAction: onAction)
+      .tileAccessibility(
+        gestures, item: item, onAction: onAction, onSelect: selectAttachment)
       overlay()
     }
     .modifier(PictureSizing(item: item, isCell: isCell, edgeToEdge: edgeToEdge))
     // The whole frame takes the touches, the overlay too; its controls keep their own taps
-    .tileTouches(gestures, item: item, onAction: onAction)
+    .tileTouches(gestures, item: item, onAction: onAction, onSelect: selectAttachment)
   }
 }
 

@@ -1,3 +1,4 @@
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 import NyxL10n
@@ -13,11 +14,30 @@ struct MessageSelectionState: Equatable, CustomStringConvertible {
   var forwarding = false
   /// The sheet with the text of the one selected message is up.
   var selectingText = false
+  /// The attachment that was pressed to start the selection, while the selection is its message
+  /// alone.
+  var pressedAttachmentId: String?
+  /// What the export menu lists for the attachment Save and Share act on.
+  var offeredExports: OfferedExports?
+
+  /// The export actions of one attachment.
+  struct OfferedExports: Equatable {
+    let attachmentId: String
+    let actions: [ExportAction]
+  }
 
   /// The chat is in selection mode: checkmarks, the count in the top bar and the action bar.
   var isSelecting: Bool { !selectedIds.isEmpty }
 
   var count: Int { selectedIds.count }
+
+  /// What the export menu lists for `item`; empty until it was asked about that item.
+  func exports(of item: AttachmentUi?) -> [ExportAction] {
+    guard let item, let offeredExports,
+      KotlinText.equals(offeredExports.attachmentId, item.id)
+    else { return [] }
+    return offeredExports.actions
+  }
 
   var description: String {
     "MessageSelectionState(count=\(count), confirmingDelete=\(confirmingDelete), forwarding=\(forwarding), selectingText=\(selectingText))"
@@ -50,9 +70,22 @@ final class MessageSelectionViewModel {
   /// One-shot refusals; one raised while nobody listens is dropped.
   var notices: AsyncStream<L10nKey> { noticeSource.stream }
 
-  /// A long press or a tap on `messageId`: it joins the selection, or leaves it. The selection
-  /// ends when its last message is deselected.
+  /// A long press on `messageId`, or on its attachment `attachmentId`: it starts the selection.
+  /// One press on a tile arrives twice, from the row and from the tile, in either order; the
+  /// message is selected once and the attachment is kept.
+  func start(_ messageId: String, attachmentId: String? = nil) {
+    if state.selectedIds.isEmpty {
+      state.selectedIds = [messageId]
+    } else if state.count != 1 || !KotlinText.equals(state.selectedIds[0], messageId) {
+      return
+    }
+    if let attachmentId { state.pressedAttachmentId = attachmentId }
+  }
+
+  /// A tap on `messageId` in selection: it joins the selection, or leaves it. The selection ends
+  /// when its last message is deselected.
   func toggle(_ messageId: String) {
+    state.pressedAttachmentId = nil
     if let index = state.selectedIds.firstIndex(where: { KotlinText.equals($0, messageId) }) {
       state.selectedIds.remove(at: index)
       if state.selectedIds.isEmpty { clear() }
@@ -71,7 +104,35 @@ final class MessageSelectionViewModel {
   func retain(_ visibleIds: Set<CodeUnitKey>) {
     let kept = state.selectedIds.filter { visibleIds.contains(CodeUnitKey($0)) }
     if kept.count == state.selectedIds.count { return }
-    if kept.isEmpty { clear() } else { state.selectedIds = kept }
+    if kept.isEmpty {
+      clear()
+    } else {
+      state.selectedIds = kept
+      state.pressedAttachmentId = nil
+    }
+  }
+
+  /// Asks what the export menu would list for `item`, the one Save and Share act on.
+  func offerExports(
+    of item: AttachmentUi?, asking offered: @MainActor (AttachmentUi) async -> [ExportAction]
+  ) async {
+    guard let item else {
+      state.offeredExports = nil
+      return
+    }
+    let actions = await offered(item)
+    guard !Task.isCancelled, state.isSelecting else { return }
+    state.offeredExports = .init(attachmentId: item.id, actions: actions)
+  }
+
+  /// "Save" or "Share" of `item`: the export path of its menu, with `action` chosen already, and
+  /// selection mode ended.
+  func export(
+    _ action: ExportAction, of item: AttachmentUi?, through controller: AttachmentExportController
+  ) {
+    guard let item else { return }
+    controller.open(item, preselected: action)
+    clear()
   }
 
   /// The "Delete" action: opens the sheet that asks how.

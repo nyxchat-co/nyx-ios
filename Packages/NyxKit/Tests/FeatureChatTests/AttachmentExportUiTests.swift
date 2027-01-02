@@ -69,6 +69,12 @@ struct AttachmentExportUiTests {
     return voice
   }()
 
+  /// What a main actor closure records.
+  @MainActor
+  private final class Box {
+    var ids: [String] = []
+  }
+
   // MARK: The menu
 
   @Test("should list the offered actions, each calling with its own")
@@ -149,6 +155,39 @@ struct AttachmentExportUiTests {
     // The track's tap does nothing, so the long press never also starts the note
     #expect(tile.gestures.tap == nil)
     #expect(tile.control == .button(glyph: .playerPlayFilled, label: "Play", action: .play))
+  }
+
+  @Test("where its message can be selected, a long press selects it and the tap stays as it was")
+  func longPressSelects() {
+    var unexportable = Self.photo
+    unexportable.actions = [.download]
+
+    for item in [Self.photo, Self.voice, Self.file, unexportable] {
+      let plain = AttachmentTileModel.of(item).gestures
+      let gestures = AttachmentTileModel.of(item, selects: true).gestures
+      #expect(gestures.longPress == .select, "\(item.kind)")
+      #expect(gestures.tap == plain.tap, "\(item.kind)")
+      let named = TileAccessibility(gestures).namedAction
+      #expect(named == .init(label: "Select message", action: .select))
+    }
+    // A file card's tap still raises the menu
+    #expect(AttachmentTileModel.of(Self.file, selects: true).gestures.tap == .export)
+    // A picture that did not decode is selected the same way
+    let failed = AttachmentTileModel.of(Self.photo, failure: .unopenable, selects: true)
+    #expect(failed.gestures.longPress == .select)
+  }
+
+  @Test("a long press that selects hands the item to the selection and does not raise the menu")
+  func selectDoesNotExport() {
+    let selected = Box()
+    var actions: [AttachmentAction] = []
+
+    TileLongPress.select.perform(
+      on: Self.photo, onAction: { actions.append($1) }, onSelect: { selected.ids.append($0.id) })
+    #expect(selected.ids == ["item-1"] && actions.isEmpty)
+
+    TileLongPress.export.perform(on: Self.photo, onAction: { actions.append($1) }, onSelect: nil)
+    #expect(actions == [.export])
   }
 
   @Test(

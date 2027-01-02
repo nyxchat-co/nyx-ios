@@ -33,13 +33,16 @@ struct AttachmentTileModel: Equatable {
   }
 
   /// The tile `item` draws. `playback` is its voice note's, when it is the one open; `failure` is
-  /// why its picture did not decode, once it did not.
+  /// why its picture did not decode, once it did not. `selects` says its message can be selected,
+  /// which the long press then does.
   static func of(
-    _ item: AttachmentUi, playback: PlaybackUi? = nil, failure: AttachmentStatus? = nil
+    _ item: AttachmentUi, playback: PlaybackUi? = nil, failure: AttachmentStatus? = nil,
+    selects: Bool = false
   )
     -> AttachmentTileModel
   {
     let exportLabel = L10n.string(.chatMoreOptions)
+    let selectLabel = selects ? L10n.string(.chatMessageSelectAction) : nil
     let gestures: TileGestures
     let control: TileControl?
     var status = item.status
@@ -47,18 +50,22 @@ struct AttachmentTileModel: Equatable {
     case .image:
       gestures = TileGestures(
         item: item, tap: item.actions.contains(.open) && failure == nil ? .open : nil,
-        tapLabel: L10n.string(.attachmentActionOpenPhoto), exportLabel: exportLabel)
+        tapLabel: L10n.string(.attachmentActionOpenPhoto), exportLabel: exportLabel,
+        selectLabel: selectLabel)
       control = failure == nil ? overlayControl(item) : nil
       status = failure ?? item.status
     case .video:
       gestures = TileGestures(
         item: item, tap: item.actions.contains(.open) ? .open : nil,
-        tapLabel: L10n.string(.attachmentActionOpenVideo), exportLabel: exportLabel)
+        tapLabel: L10n.string(.attachmentActionOpenVideo), exportLabel: exportLabel,
+        selectLabel: selectLabel)
       control = overlayControl(item)
     case .voice:
       // The long press sits beside the play control, so it never also starts the note
       gestures =
-        TileGestures(item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel)
+        TileGestures(
+          item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selectLabel: selectLabel
+        )
         .longPressOnly
       let isPlaying = playback?.isPlaying == true
       if let progress = item.progress {
@@ -75,7 +82,8 @@ struct AttachmentTileModel: Equatable {
       }
     case .file:
       gestures = TileGestures(
-        item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, tapExports: true)
+        item: item, tap: nil, tapLabel: nil, exportLabel: exportLabel, selectLabel: selectLabel,
+        tapExports: true)
       if let progress = item.progress {
         control = .ring(progress: progress, cancel: cancelDownload(item))
       } else if item.actions.contains(.download) {
@@ -114,45 +122,73 @@ struct AttachmentTileModel: Equatable {
   }
 }
 
+/// Selects the message of the tile that was pressed, given the tile's item.
+typealias AttachmentSelect = @MainActor @Sendable (AttachmentUi) -> Void
+
+/// A tile's long press.
+enum TileLongPress: Equatable {
+  /// Raise the item's export menu, where its message cannot be selected.
+  case export
+  /// Select the item's message, with the item as the one pressed.
+  case select
+
+  /// Does it: `.export` through `onAction`, `.select` through `onSelect`.
+  @MainActor
+  func perform(
+    on item: AttachmentUi, onAction: (AttachmentUi, AttachmentAction) -> Void,
+    onSelect: AttachmentSelect?
+  ) {
+    switch self {
+    case .export: onAction(item, .export)
+    case .select: onSelect?(item)
+    }
+  }
+}
+
+extension EnvironmentValues {
+  /// Starts the selection of the message the tiles below are in, with the item as the pressed one.
+  /// `SelectableMessage` sets it; nil where a message cannot be selected.
+  @Entry var selectAttachment: AttachmentSelect?
+}
+
 /// A tile's tap and long press: nyx-android's `Modifier.tileGestures`. `tap` on a tap when the item
-/// offers it, and the export menu on a long press of an item that offers
+/// offers it. The long press selects the item's message where `selectLabel` is given, whatever the
+/// item offers; elsewhere it raises the export menu of an item that offers
 /// `AttachmentAction.export`. With `tapExports`, which a file card sets since nothing opens it in
-/// the app, a tap raises the menu as well.
+/// the app, a tap raises the menu.
 struct TileGestures: Equatable {
   /// What a tap does; nil for nothing.
   let tap: AttachmentAction?
   /// What VoiceOver says the tap does.
   let tapLabel: String?
   /// What a long press does; nil for nothing.
-  let longPress: AttachmentAction?
+  let longPress: TileLongPress?
   /// The long press's action name for VoiceOver.
   let longPressLabel: String?
 
   init(
     item: AttachmentUi, tap: AttachmentAction?, tapLabel: String?, exportLabel: String,
-    tapExports: Bool = false
+    selectLabel: String? = nil, tapExports: Bool = false
   ) {
     let canExport = item.actions.contains(.export)
-    if canExport && (tap != nil || tapExports) {
-      self.tap = tap ?? .export
-      self.tapLabel = tap != nil ? tapLabel : exportLabel
-      longPress = .export
-      longPressLabel = exportLabel
-    } else if canExport {
-      self.tap = nil
-      self.tapLabel = nil
-      longPress = .export
-      longPressLabel = exportLabel
+    if tap == nil && tapExports && canExport {
+      self.tap = .export
+      self.tapLabel = exportLabel
     } else {
       self.tap = tap
       self.tapLabel = tap != nil ? tapLabel : nil
-      longPress = nil
-      longPressLabel = nil
+    }
+    if let selectLabel {
+      longPress = .select
+      longPressLabel = selectLabel
+    } else {
+      longPress = canExport ? .export : nil
+      longPressLabel = canExport ? exportLabel : nil
     }
   }
 
   private init(
-    tap: AttachmentAction?, tapLabel: String?, longPress: AttachmentAction?,
+    tap: AttachmentAction?, tapLabel: String?, longPress: TileLongPress?,
     longPressLabel: String?
   ) {
     self.tap = tap
@@ -161,7 +197,7 @@ struct TileGestures: Equatable {
     self.longPressLabel = longPressLabel
   }
 
-  /// The export menu on a long press alone, for a part of a tile whose tap does nothing.
+  /// The long press alone, for a part of a tile whose tap does nothing.
   var longPressOnly: TileGestures {
     TileGestures(tap: nil, tapLabel: nil, longPress: longPress, longPressLabel: longPressLabel)
   }
@@ -172,17 +208,19 @@ extension View {
   /// long press as a named action.
   func tileGestures(
     _ gestures: TileGestures, item: AttachmentUi,
-    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void
+    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void,
+    onSelect: AttachmentSelect? = nil
   ) -> some View {
-    tileTouches(gestures, item: item, onAction: onAction)
-      .tileAccessibility(gestures, item: item, onAction: onAction)
+    tileTouches(gestures, item: item, onAction: onAction, onSelect: onSelect)
+      .tileAccessibility(gestures, item: item, onAction: onAction, onSelect: onSelect)
   }
 
   /// `gestures` by touch alone: a long press, a tap, or the long press first and the tap when the
   /// finger lifts before it. A control inside keeps its own taps.
   func tileTouches(
     _ gestures: TileGestures, item: AttachmentUi,
-    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void
+    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void,
+    onSelect: AttachmentSelect? = nil
   ) -> some View {
     let gesture: AnyGesture<Void>? =
       switch (gestures.tap, gestures.longPress) {
@@ -190,12 +228,15 @@ extension View {
         AnyGesture(
           LongPressGesture().exclusively(before: TapGesture()).onEnded { value in
             switch value {
-            case .first: onAction(item, longPress)
+            case .first: longPress.perform(on: item, onAction: onAction, onSelect: onSelect)
             case .second: onAction(item, tap)
             }
           }.map { _ in () })
       case (nil, let longPress?):
-        AnyGesture(LongPressGesture().onEnded { _ in onAction(item, longPress) }.map { _ in () })
+        AnyGesture(
+          LongPressGesture().onEnded { _ in
+            longPress.perform(on: item, onAction: onAction, onSelect: onSelect)
+          }.map { _ in () })
       case (let tap?, nil):
         AnyGesture(TapGesture().onEnded { onAction(item, tap) })
       case (nil, nil):
@@ -212,7 +253,8 @@ extension View {
   /// action. With no tap the element gets no activation at all.
   func tileAccessibility(
     _ gestures: TileGestures, item: AttachmentUi,
-    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void
+    onAction: @escaping (AttachmentUi, AttachmentAction) -> Void,
+    onSelect: AttachmentSelect? = nil
   ) -> some View {
     let spoken = TileAccessibility(gestures)
     // One modifier type on both sides, so the content keeps its identity, and its state, when the
@@ -229,7 +271,9 @@ extension View {
       .accessibilityHint(spoken.hint ?? "")
       .accessibilityActions {
         if let named = spoken.namedAction {
-          Button(named.label) { onAction(item, named.action) }
+          Button(named.label) {
+            named.action.perform(on: item, onAction: onAction, onSelect: onSelect)
+          }
         }
       }
   }
@@ -244,7 +288,7 @@ struct TileAccessibility: Equatable {
   /// A named action: what VoiceOver lists it as, and what it does.
   struct NamedAction: Equatable {
     let label: String
-    let action: AttachmentAction
+    let action: TileLongPress
   }
 
   /// What activating the element does; nil for no activation.

@@ -184,7 +184,7 @@ struct AlbumDotsModel: Equatable {
 /// the bubble cuts its corners. `meta` is the time line drawn in the bottom corner of the grid,
 /// over whichever page is showing.
 ///
-/// Each cell is the item's own tile, so thumbnails, progress, Download, Cancel and the export menu
+/// Each cell is the item's own tile, so thumbnails, progress, Download, Cancel and the long press
 /// behave as in a single-picture bubble. A cell has no line under it: a problem shows as a badge in
 /// the cell, and the album says the first one once, underneath.
 ///

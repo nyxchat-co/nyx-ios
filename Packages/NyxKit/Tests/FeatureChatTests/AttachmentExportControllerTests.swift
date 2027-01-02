@@ -1,9 +1,12 @@
 import NyxDesignSystem
 import NyxDomain
 import NyxL10n
+import NyxLogicTestSupport
 import NyxProtocol
 import NyxTestSupport
 import Testing
+
+@testable import FeatureChat
 
 /// The export of a received item from the chat or the viewer (`docs/protocols/attachments.md`, "On
 /// the device"): the menu lists what the item offers, an "Open with" or a "Share" of a file asks
@@ -146,6 +149,46 @@ final class AttachmentExportControllerTests {
     export.dismissMenu()
     #expect(export.state == AttachmentExportUi())
     #expect(!exports.calls.contains(.deliver(attachmentId: Self.item, action: .share)))
+  }
+
+  // MARK: The selection's Save and Share
+
+  @Test("should tell the selection what the menu would list, raising none")
+  func offeredToTheSelection() async {
+    let export = controller()
+    offers(
+      ExportOptions(actions: [.save, .share, .openWith], warning: .otherApp, save: Self.saved))
+
+    #expect(await export.offered(Self.fileItem) == [.openWith, .share, .save])
+    var unexportable = Self.fileItem
+    unexportable.actions = []
+    #expect(await export.offered(unexportable).isEmpty)
+    #expect(export.state == AttachmentExportUi())
+    #expect(exports.calls == [.options(attachmentId: Self.item)])
+  }
+
+  @Test(
+    "should take the selection's Share through the confirmation of the menu, and leave selection")
+  func shareFromTheSelection() async {
+    let export = controller()
+    offers(ExportOptions(actions: [.share, .save], warning: .otherApp, save: Self.saved))
+    let selection = MessageSelectionViewModel(
+      conversationId: "chat",
+      deleteMessages: DeleteMessagesUseCase(
+        repository: FakeMessageDeletionRepository(),
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())))
+    selection.start("message-1", attachmentId: Self.item)
+    await selection.offerExports(of: Self.fileItem) { await export.offered($0) }
+    #expect(selection.state.exports(of: Self.fileItem) == [.share, .save])
+
+    selection.export(.share, of: Self.fileItem, through: export)
+    #expect(await advanceUntilIdle(scope))
+
+    #expect(!selection.state.isSelecting)
+    #expect(export.state.menu == nil)
+    #expect(
+      export.state.confirmation
+        == ExportConfirmationUi(attachmentId: Self.item, action: .share, warning: .otherApp))
   }
 
   // MARK: Open with and Share
