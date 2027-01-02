@@ -212,6 +212,23 @@ extension WhistleRepositoryImplTests {
       ])
   }
 
+  @Test("a busy database under the thread's session is thrown as itself, and nothing is written")
+  func acceptMeetsABusyDatabase() async throws {
+    try await givenPending()
+    let row = try await conversation(WhistleRepositoryImplFixture.conversationId)
+    navia.stub {
+      $0.startRatchetSession = { _, _, _ in
+        .error(.generalError(message: "no", cause: DatabaseBusyError()))
+      }
+    }
+
+    await #expect(throws: DatabaseBusyError.self) {
+      _ = try await repository.handleWhistleAccept(
+        messageJson: WhistleRepositoryImplFixture.acceptJson())
+    }
+    #expect(try await conversation(WhistleRepositoryImplFixture.conversationId) == row)
+  }
+
   @Test("should drop an accept without the thread's keys and leave the whistle pending")
   func dropsAcceptWithoutKeys() async throws {
     // Given a pending whistle waiting for its accept

@@ -550,7 +550,7 @@ actor GroupRings {
 
   /// CallKit's Answer and End of the call: End before an Answer is this phone's Decline. During the
   /// wait for the start an Answer is only noted, and End ends the wait: the call is claimed, so its
-  /// start does not ring when it comes.
+  /// start does not ring when it comes. A reset takes every ring down.
   func systemEvent(_ event: CallSystemEvent) async {
     switch event {
     case .answer(let uuid) where uuid == awaited?.uuid:
@@ -577,9 +577,26 @@ actor GroupRings {
         settle(call.callId)
         if source == .unattributed { tell(.declined, of: call) }
       }
+    case .reset:
+      await systemDroppedCalls()
     default:
       break
     }
+  }
+
+  /// The system dropped every call it knew: the ring stops, as missed unless it was answered, and
+  /// nothing is ended or answered there under a UUID it no longer has. A report still on its way is
+  /// left to end the ring itself, if the system takes it after all.
+  private func systemDroppedCalls() async {
+    checking = nil
+    if let waited = stopWaiting() {
+      claim(waited.callId)
+      await ports.waitIsOver(waited.uuid)
+      // A person who answered is told, as when the ring they answered is refused
+      if waited.answered { ports.failed(.unavailable) } else { ports.notifyMissed(waited.callId) }
+    }
+    // One the system refused left its notice then
+    if let ring = stop(), ring.system != nil { ports.notifyMissed(ring.call.callId) }
   }
 
   /// Join in the app. Under Medium and Maximum the join first asks for the IP warning.

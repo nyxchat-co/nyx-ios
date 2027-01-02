@@ -802,7 +802,8 @@ public actor CallController {
   private func systemEvent(_ event: CallSystemEvent) async {
     switch event {
     case .answer(let uuid) where uuid == systemCall?.uuid,
-      .end(let uuid, _) where uuid == systemCall?.uuid:
+      .end(let uuid, _) where uuid == systemCall?.uuid,
+      .startRefused(let uuid) where uuid == systemCall?.uuid:
       if await !takeSystemEvent(event, of: uuid) { await otherSystemEvents(event) }
     case .mute(let uuid, let muted) where uuid == systemCall?.uuid:
       setMicrophone(muted: muted)
@@ -821,13 +822,17 @@ public actor CallController {
     }
   }
 
-  /// The Answer or the end of the system call `uuid`. False when that call is not ours any more: it
+  /// The Answer, the end or the refused start of the system call `uuid`. False when that call is not ours any more: it
   /// ended, or a group call took it, while the event waited for the gate.
   private func takeSystemEvent(_ event: CallSystemEvent, of uuid: UUID) async -> Bool {
     await enterGate()
     defer { leaveGate() }
     guard uuid == systemCall?.uuid else { return false }
-    if case .end(_, let source) = event {
+    if case .startRefused = event {
+      // The system never had it, so nothing is ended there
+      systemCall?.reported = false
+      await apply(.systemRefused, fromSystem: true)
+    } else if case .end(_, let source) = event {
       // The echo of an end the app asked for says nothing of the system
       let isOurs = systemCall?.endedLocally == true
       systemCall?.reported = false

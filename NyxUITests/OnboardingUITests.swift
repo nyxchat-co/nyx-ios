@@ -1,7 +1,8 @@
 import XCTest
 
-/// The onboarding of a new install, from Welcome to Home: PIN setup, the appearance, biometrics skipped, the
-/// display name and the terms, as nyx-android's `MainNavigation` chains its screens.
+/// The onboarding of a new install, from Welcome to Home: PIN setup, the privacy level, the
+/// appearance, biometrics skipped, the display name and the subscription step, as nyx-android's
+/// `MainNavigation` chains its screens.
 final class OnboardingUITests: XCTestCase {
   override func setUp() {
     continueAfterFailure = false
@@ -22,6 +23,9 @@ final class OnboardingUITests: XCTestCase {
     nyx.expect(text: UIText.pinSetupConfirm)
     nyx.enterPin(AppUnderTest.pin)
 
+    // Privacy level
+    nyx.chooseStandardLevel()
+
     // Appearance, Dark kept
     nyx.tap(nyx.button(UIText.appearanceContinue))
 
@@ -35,6 +39,9 @@ final class OnboardingUITests: XCTestCase {
     nyx.tap(name)
     name.typeText(AppUnderTest.displayName)
     nyx.tap(nyx.button(UIText.aboutYouNext))
+
+    // The subscription step, kept free
+    nyx.continueFreeIfOffered()
 
     // Home, on the Chats tab
     nyx.expectHome()

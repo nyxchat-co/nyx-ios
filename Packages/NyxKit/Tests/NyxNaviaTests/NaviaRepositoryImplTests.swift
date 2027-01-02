@@ -168,6 +168,31 @@ struct NaviaRepositoryImplTests {
     #expect(error?.cause == nil)
   }
 
+  @Test(
+    "a busy or full Navia store refuses as the database does, and the error keeps none of its text",
+    arguments: [
+      ("(code: 5) database is locked", "DatabaseBusyError"),
+      ("(code: 13) database or disk is full", "StorageUnavailableError"),
+      ("(code: 1) no such table: items", nil),
+    ] as [(String, String?)])
+  func busyOrFullStore(sqlite: String, refusal: String?) async {
+    let failure = DidCommError.DatabaseError(
+      message: "Database error: Backend error\nCaused by: error returned from database: \(sqlite)")
+    navia.setBehaviour("get") { _ in throw failure }
+    func name(_ error: any Error) -> String? {
+      databaseRefusal(in: error).map { String(describing: type(of: $0)) }
+    }
+
+    let result = await repository.getSecureData(
+      category: NaviaFixture.category, key: NaviaFixture.key)
+
+    let error = appError(result)
+    #expect(error.map(name) == .some(refusal))
+    // As thrown by the manager to a caller that does not go through the repository
+    #expect(name(failure) == refusal)
+    #expect(!String(reflecting: error).contains("returned from database"))
+  }
+
   @Test("a cancelled caller gets each operation's error with the CancellationError as its cause")
   func cancellation() async throws {
     try await manager.initialize()
@@ -383,6 +408,9 @@ struct NaviaRepositoryImplTests {
     #expect(await start(badPickle)?.message == "Failed to start a ratchet session: bad_pickle")
     #expect(await rebind(CancellationError())?.cause is CancellationError)
     #expect(await start(CancellationError())?.cause is CancellationError)
+    // A busy or full database is kept as its refusal, so the frame is not counted against
+    #expect(await rebind(DatabaseBusyError())?.cause is DatabaseBusyError)
+    #expect(await start(StorageUnavailableError())?.cause is StorageUnavailableError)
   }
 
   @Test("a rebind whose caller's writes throw comes back as an error naming the type only")

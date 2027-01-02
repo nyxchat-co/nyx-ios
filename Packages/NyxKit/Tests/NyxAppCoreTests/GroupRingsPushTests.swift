@@ -46,7 +46,7 @@ struct GroupRingsPushTests {
   /// `onWait` runs once, at the first look for the start, as a person acting on the call while the
   /// app waits for it. `second` is the generic ring of a push that comes after the first, and
   /// `holds` the only ids a generic ring is handed over for, every one when nil. `onTake` runs while
-  /// the ring is asked for.
+  /// the ring is asked for, `onReport` while the system is asked to ring.
   private func ring(
     generic: CallController.GenericRing? = .init(uuid: uuid, answered: false),
     second: CallController.GenericRing? = nil,
@@ -60,7 +60,8 @@ struct GroupRingsPushTests {
     holds: Set<String>? = nil,
     onTake: (@Sendable (GroupRings, String?) async -> Void)? = nil,
     onWait: (@Sendable (GroupRings) async -> Void)? = nil,
-    onRing: (@Sendable (GroupRings) async -> Void)? = nil
+    onRing: (@Sendable (GroupRings) async -> Void)? = nil,
+    onReport: (@Sendable (GroupRings) async -> Void)? = nil
   ) -> GroupRings {
     // Its own zero: no time of a row is held against it
     let clock = OSAllocatedUnfairLock<Int64>(initialState: 0)
@@ -98,6 +99,7 @@ struct GroupRingsPushTests {
         isLocked: isLocked,
         report: { _, _ in
           record.add("in-app ring")
+          if let onReport, let rings = box.withLock({ $0 }) { await onReport(rings) }
           return true
         },
         show: { uuid, _ in
@@ -749,6 +751,53 @@ struct GroupRingsPushTests {
     await ring(record: record, onWait: { await $0.appLocked() }).received(delivery)
 
     #expect(record.all == ["end true remoteEnded", "notify missedGroupCall"])
+  }
+
+  @Test("a reset of the system's calls takes the ring down and ends nothing there")
+  func systemReset() async {
+    let record = Record()
+    let push = ring(record: record)
+    await push.received(delivery)
+    await waitUntil { record.holds.withLock { $0 } == 1 }
+
+    await push.systemEvent(.reset)
+
+    #expect(record.all == ["ring true", "clear", "notify missedGroupCall"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
+    #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("a reset while the start is still awaited leaves a missed call, and ends nothing there")
+  func systemResetDuringTheWait() async {
+    let record = Record()
+
+    await ring(record: record, onWait: { await $0.systemEvent(.reset) }).received(delivery)
+
+    #expect(record.all == ["notify missedGroupCall"])
+  }
+
+  @Test("a reset after an Answer tells the person the call cannot start")
+  func systemResetAfterTheAnswer() async {
+    let record = Record()
+
+    await ring(
+      generic: .init(uuid: Self.uuid, answered: true), record: record,
+      onWait: { await $0.systemEvent(.reset) }
+    ).received(delivery)
+
+    #expect(record.all == ["failed unavailable"])
+  }
+
+  @Test("a ring the system takes after a reset is ended")
+  func systemResetDuringTheReport() async {
+    let record = Record()
+    let push = ring(record: record, onReport: { await $0.systemEvent(.reset) })
+
+    await push.started(recordedStart)
+
+    #expect(
+      record.all == ["in-app ring", "notify missedGroupCall", "end false unanswered", "clear"])
   }
 
   @Test("an empty room ends the ring as ended by the caller, and its circuit is given back")

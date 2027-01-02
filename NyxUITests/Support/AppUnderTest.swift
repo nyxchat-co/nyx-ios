@@ -299,8 +299,23 @@ final class AppUnderTest {
 
   // MARK: - Onboarding and login
 
-  /// Walks a new install from Welcome to Home: PIN setup, the appearance kept, the biometrics
-  /// skipped, the display name and the terms.
+  /// Picks Standard on the privacy level step, whose Continue is off until a level is picked, and
+  /// waits for the step to leave: the next one has a Continue of its own.
+  func chooseStandardLevel(file: StaticString = #filePath, line: UInt = #line) {
+    expect(text: UIText.privacySetupTitle, file: file, line: line)
+    tap(button(UIText.privacyLevelStandard), file: file, line: line)
+    tap(button(UIText.privacySetupContinue), file: file, line: line)
+    expectGone(element(containing: UIText.privacySetupTitle), file: file, line: line)
+  }
+
+  /// Leaves the subscription step free of charge, where the store has plans to show.
+  func continueFreeIfOffered() {
+    let free = button(UIText.paywallContinueFree)
+    if free.waitForExistence(timeout: 12) { free.tap() }
+  }
+
+  /// Walks a new install from Welcome to Home: PIN setup, the Standard privacy level, the
+  /// appearance kept, the biometrics skipped, the display name and the subscription step.
   func onboard(file: StaticString = #filePath, line: UInt = #line) {
     tap(button(UIText.welcomeSetUp), file: file, line: line)
 
@@ -309,6 +324,7 @@ final class AppUnderTest {
     expect(text: UIText.pinSetupConfirm, file: file, line: line)
     enterPin(Self.pin, file: file, line: line)
 
+    chooseStandardLevel(file: file, line: line)
     tap(button(UIText.appearanceContinue), file: file, line: line)
     tap(button(UIText.biometricsMaybeLater), file: file, line: line)
 
@@ -318,9 +334,7 @@ final class AppUnderTest {
     name.typeText(Self.displayName)
     tap(button(UIText.aboutYouNext), file: file, line: line)
 
-    // The subscription step, where the store has plans to show
-    let free = button(UIText.paywallContinueFree)
-    if free.waitForExistence(timeout: 12) { free.tap() }
+    continueFreeIfOffered()
 
     expectHome(file: file, line: line)
   }

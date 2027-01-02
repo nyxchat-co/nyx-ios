@@ -68,6 +68,19 @@ struct CallEndSourceTests {
     #expect(await rung.end(second) == .unattributed)
   }
 
+  @Test("a start the system refuses is told to the app")
+  func refusedStart() async {
+    let system = CallKitSystem(
+      provider: RingProvider(configuration: CallKitSystem.configuration()),
+      controller: RefusingCallController(), calls: FakePhoneCalls())
+    let uuid = UUID()
+
+    await system.reportOutgoingStarted(uuid: uuid, hasVideo: false)
+
+    var events = system.events.makeAsyncIterator()
+    #expect(await events.next() == .startRefused(uuid))
+  }
+
   @Test("a report the system refused leaves nothing behind", arguments: [true, false])
   func refusedReport(fromPush: Bool) async {
     let rung = Rung(refuses: true)
@@ -176,6 +189,14 @@ final class RingProvider: CXProvider {
 }
 
 /// CallKit's side of the app's requests.
+final class RefusingCallController: CXCallController {
+  override func request(
+    _ transaction: CXTransaction, completion: @escaping @Sendable ((any Error)?) -> Void
+  ) {
+    completion(CXErrorCodeRequestTransactionError(.unentitled))
+  }
+}
+
 final class AcceptingCallController: CXCallController {
   override func request(
     _ transaction: CXTransaction, completion: @escaping @Sendable ((any Error)?) -> Void

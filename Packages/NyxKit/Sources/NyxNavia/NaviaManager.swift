@@ -83,6 +83,10 @@ public actor NaviaManager {
   /// Written under `initLock`, read by every operation.
   private var naviaInterface: (any NaviaInterface)?
   private var initialized = false
+  /// Operations under way that found Navia closed as they started.
+  private var openingOperations = 0
+  /// What a close dropped while there were such, kept so the last of them releases it here.
+  private var closedUnderOpening: [any NaviaInterface] = []
 
   /// The registry's verdict per DID, so a pack does not read the store each time: true for a
   /// whistle account. Dropped when Navia closes, since a store that reopens may be another one.
@@ -224,6 +228,7 @@ public actor NaviaManager {
   /// The body of `close()`, under `initLock`. Dropping the instance releases it here, on the
   /// queue, unless a call still holds it.
   private func closeLocked() {
+    if openingOperations > 0, let naviaInterface { closedUnderOpening.append(naviaInterface) }
     naviaInterface = nil
     initialized = false
     whistleVerdicts.removeAll()
@@ -752,8 +757,22 @@ public actor NaviaManager {
   /// Runs `body`, an operation, as Android's `withContext(ioDispatcher)` runs one: a task
   /// cancelled before it starts gets `CancellationError` without calling Navia, and a task
   /// cancelled while it runs gets it once `body` returns.
+  ///
+  /// The instance open as the operation starts is held until the operation is back on the queue. A
+  /// call that keeps its instance in no local lets go of it as Navia returns, still off the queue,
+  /// so a close that ran meanwhile would end it there. An operation that starts on a closed Navia
+  /// opens its instance itself and holds nothing yet: `closeLocked()` keeps it for such a one.
   func withPromptCancellation<T>(_ body: () async throws -> T) async throws -> T {
     try Task.checkCancellation()
+    let held = naviaInterface
+    if held == nil { openingOperations += 1 }
+    defer {
+      if held == nil {
+        openingOperations -= 1
+        if openingOperations == 0 { closedUnderOpening.removeAll() }
+      }
+      withExtendedLifetime(held) {}
+    }
     let result = try await body()
     try Task.checkCancellation()
     return result

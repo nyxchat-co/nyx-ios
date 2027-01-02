@@ -91,14 +91,17 @@ struct LanguageOverrideTests {
     #expect(localizer.language == .korean)
   }
 
-  @Test("what read a string is told when the language changes")
+  @Test("what read a string is told when the language changes, and then reads the new one")
   func changeIsObserved() async throws {
     let localizer = try isolatedLocalizer(systemLanguages: ["en"])
+    let italian = localizer.string(.notificationNewMessage, in: .italian, arguments: [])
 
     await confirmation { changed in
       withObservationTracking {
         _ = localizer.string(.notificationNewMessage)
       } onChange: {
+        // A view is drawn on the main thread as soon as it is told, and the pick is made off it
+        #expect(localizer.string(.notificationNewMessage) == italian)
         changed()
       }
       localizer.preferredLanguage = .italian

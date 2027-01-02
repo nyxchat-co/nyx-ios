@@ -999,6 +999,38 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await recorder.relayed.isEmpty)
   }
 
+  @Test(
+    "a call the system will not start ends as unavailable, and a late word of it does nothing")
+  func refusedStart() async throws {
+    let recorder = Recorder()
+    let system = FakeSystem(recorder: recorder)
+    let controller = makeController(recorder, system: system)
+    await controller.bind()
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    let refused = await recorder.outgoing[0]
+
+    system.callKit.yield(.startRefused(refused))
+
+    #expect(await eventually { await controller.state.phase == .ended })
+    #expect(await controller.state.failure == .unavailable)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
+    // The system never had it
+    #expect(await recorder.ended.isEmpty)
+    #expect(await recorder.endRequests.isEmpty)
+
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    try #require(await eventually { await recorder.outgoing.count == 2 })
+    let next = await recorder.outgoing[1]
+    system.callKit.yield(.startRefused(refused))
+    // Taken in order: once the mute of the new call is through, the late word was too
+    system.callKit.yield(.mute(next, true))
+
+    #expect(await eventually { await controller.state.isMuted })
+    #expect(await controller.state.isNonTerminal)
+  }
+
   @Test("the system dropping every call leaves a locked ring missed")
   func providerReset() async {
     let recorder = Recorder()

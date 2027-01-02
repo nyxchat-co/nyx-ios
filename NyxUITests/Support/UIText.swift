@@ -29,6 +29,14 @@ enum UIText {
   /// `pin_setup_confirm_instruction`
   static let pinSetupConfirm = "Confirm PIN"
 
+  // Privacy level
+  /// `privacy_setup_title`
+  static let privacySetupTitle = "Choose your privacy level"
+  /// `privacy_level_standard`
+  static let privacyLevelStandard = "Standard"
+  /// `privacy_setup_continue`
+  static let privacySetupContinue = "Continue"
+
   // Appearance
   /// `appearance_setup_continue`
   static let appearanceContinue = "Continue"
@@ -58,6 +66,8 @@ enum UIText {
   static let accountLockedMessage = "The app has been locked due to too many incorrect passcode"
   /// `modal_account_locked_message`, the words before its time
   static let accountLockedTimePrefix = "Try again in "
+  /// `login_lockout_message`, the words before its time: the line the PIN screen shows
+  static let lockoutLine = "Try again in "
 
   /// The inline error after a wrong PIN while more than one attempt is left:
   /// `login_pin_attempts_remaining`, its plural's English "other" form.

@@ -203,6 +203,9 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         try await self.rebindContact(conversation.id, to: newDid)
         try await self.rebindParticipant(current, to: newDid, movedAt: movedAt)
         try await self.groupInviteStore.repointPairwise(from: oldDid, to: newDid)
+        // In the move: a list that cannot be kept or checked now leaves the chat where it was,
+        // for the next run of the frame
+        try await self.followDevices(ourDid, oldDid, newDid, devices)
       })
     guard case .success = moved else {
       if case .error(let error) = moved, error.cause is CancellationError {
@@ -211,6 +214,8 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       try Task.checkCancellation()
       if superseded.withLock({ $0 }) { return drop("unknown chat") }
       if case .error(.validationError) = moved { return drop("bundle refused") }
+      // A busy or full database says nothing of the frame: it is thrown as itself
+      if case .error(let error) = moved, let refusal = databaseRefusal(in: error) { throw refusal }
       throw RatchetSessionNotStartedError()
     }
     backupOutdated()
@@ -220,9 +225,6 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     // The contact's `call_auth` is derived from both DIDs: ours is advertised again, or its ring to
     // the new DID is refused until our next connect
     readvertise(ourDid)
-    // Last, so that a store that fails here costs the list and nothing else: the move is made, and
-    // the frame is not acknowledged
-    try await followDevices(ourDid, oldDid, newDid, devices)
     log.info("A chat moved to a new DID")
   }
 
@@ -278,6 +280,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
             groupId: group.id, from: oldDid, to: newDid)
           // The old DID's marks are never renewed, on the main socket or anywhere
           await self.forgetMarks(oldDid)
+          try await self.followDevices(ourDid, oldDid, newDid, devices)
         })
       guard case .success = moved else {
         if case .error(let error) = moved, error.cause is CancellationError {
@@ -285,10 +288,12 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         }
         try Task.checkCancellation()
         if case .error(.validationError) = moved { return refuse("bundle refused") }
+        if case .error(let error) = moved, let refusal = databaseRefusal(in: error) {
+          throw refusal
+        }
         throw RatchetSessionNotStartedError()
       }
       backupOutdated()
-      try await followDevices(ourDid, oldDid, newDid, devices)
       log.info("A group member moved to a new DID")
       return true
     }

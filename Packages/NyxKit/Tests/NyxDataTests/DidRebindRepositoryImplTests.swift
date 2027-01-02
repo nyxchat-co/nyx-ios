@@ -74,7 +74,7 @@ struct DidRebindRepositoryImplTests {
 
   private func repository(
     moves: PendingMove?, chatMove: (any ChatMoves)? = nil,
-    failingFollow: (any Error)? = nil
+    failingFollow: (any Error)? = nil, intake: DeviceListIntake? = nil
   ) -> DidRebindRepositoryImpl {
     let groupMoves: (@Sendable () -> any GroupMoveLeave)? = moves.map { move in
       { @Sendable () -> any GroupMoveLeave in move }
@@ -91,6 +91,7 @@ struct DidRebindRepositoryImplTests {
       forgetMarks: { [forgotten] did in forgotten.withLock { $0.append(did) } },
       followDevices: { [followed] ours, old, new, list in
         if let failingFollow { throw failingFollow }
+        try await intake?.applyRebound(ourDid: ours, oldRoot: old, newRoot: new, list: list)
         followed.withLock {
           $0.append("\(ours) \(old) \(new) \(list.map { "\($0.count)" } ?? "-")")
         }
@@ -250,9 +251,77 @@ struct DidRebindRepositoryImplTests {
   func listThatCannotBeKeptFails() async throws {
     try await givenDirectChat()
 
-    await #expect(throws: NyxDatabaseError.closed) {
+    await #expect(throws: RatchetSessionNotStartedError.self) {
       try await repository(moves: nil, failingFollow: NyxDatabaseError.closed).applyDidRebind(
         messageJson: rebind(rk: .object(testInviterBundle.encoded()), devices: Data([1])))
+    }
+  }
+
+  @Test("a rebind run while Navia is closed moves nothing, and the next run applies its list")
+  func listWaitsForNavia() async throws {
+    try await givenDirectChat()
+    let phone = "did:peer:2.EzPeerPhone"
+    try await storage.listDevices(Self.oldDid, [phone])
+    let verifier = FakeDeviceVerifier()
+    let list = FakeDeviceVerifier.blob(root: Self.newDid, version: 2)
+    verifier.accepts(
+      list, as: VerifiedDevices(version: 2, rootDid: Self.newDid, devices: [], tag: "tag2"))
+    let isOpen = OSAllocatedUnfairLock(initialState: false)
+    let intake = DeviceListIntake(
+      store: storage.deviceStore, ratchet: storage.ratchet,
+      peers: StoreRatchetPeerDirectory(
+        conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+        groupInviteStore: GroupInviteStore(database: storage.database),
+        messageStore: storage.messages, contactStore: storage.contacts,
+        deviceStore: storage.deviceStore, history: FixedRestoredHistory(nil),
+        devices: storage.devices),
+      verify: { blob, root in
+        guard isOpen.withLock({ $0 }) else { throw NaviaClosedError() }
+        return try await verifier.verify(blob, root: root)
+      })
+    let transaction = GRDBTransactionRunner(database: storage.database)
+    navia.stub {
+      $0.rebindRatchetPeer = { _, _, _, _, alongside in
+        do { try await transaction { try await alongside() } } catch {
+          return .error(.generalError(message: "no"))
+        }
+        return .success(())
+      }
+    }
+    let frame = rebind(rk: .object(testInviterBundle.encoded()), devices: list)
+
+    await #expect(throws: RatchetSessionNotStartedError.self) {
+      try await repository(moves: nil, intake: intake).applyDidRebind(messageJson: frame)
+    }
+    #expect(try await peerDid() == Self.oldDid)
+    #expect(try await storage.devices.peerDevices(Self.oldDid) == [phone])
+
+    isOpen.withLock { $0 = true }
+    try await repository(moves: nil, intake: intake).applyDidRebind(messageJson: frame)
+
+    #expect(try await peerDid() == Self.newDid)
+    #expect(try await storage.deviceStore.list(root: Self.newDid)?.tag == "tag2")
+    #expect(try await storage.deviceStore.device(phone)?.retiredAt != nil)
+  }
+
+  @Test("a busy database under the move is thrown as itself, so the frame is not counted against")
+  func busyDatabaseIsThrown() async throws {
+    navia.stub {
+      $0.rebindRatchetPeer = { _, _, _, _, _ in
+        .error(.generalError(message: "no", cause: DatabaseBusyError()))
+      }
+    }
+    try await givenDirectChat()
+    await #expect(throws: DatabaseBusyError.self) {
+      try await repository.applyDidRebind(
+        messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+    }
+
+    try await storage.conversations.deleteConversationById(Self.conversationId)
+    try await givenGroup()
+    await #expect(throws: DatabaseBusyError.self) {
+      try await repository.applyDidRebind(
+        messageJson: rebind(rk: .object(testInviterBundle.encoded())))
     }
   }
 

@@ -305,21 +305,25 @@ extension InviteRepositoryImpl {
   ///
   /// - Returns: whether `senderDid` is the requester the code answers: the first one, or the one
   ///   already recorded.
+  /// - Throws: `AppError` when the store could not be read or written. That refuses nobody: the
+  ///   frame that carries the request stays with the mediator and is handled again.
   public func recordCodeRequest(nonce: String, senderDid: String, note: String?) async throws
     -> Bool
   {
     try await withAcceptLock {
-      guard case .success(let read) = try await readPendingConnection(nonce, .onDemand),
-        var pending = read, pending.isCode
+      guard var pending = try await readPendingConnection(nonce, .onDemand).get(), pending.isCode,
+        !pending.declined
       else { return false }
       if let requestedBy = pending.requestedBy { return requestedBy == senderDid }
       pending.requestedBy = senderDid
       pending.requestNote = note
-      guard
-        case .success = try await update(
-          nonce, value: Self.serializePendingConnection(pending), .onDemand)
-      else { return false }
-      return true
+      switch try await update(
+        nonce, value: Self.serializePendingConnection(pending), .onDemand)
+      {
+      case .success: return true
+      case .error(let error): throw error
+      case .loading: throw AppError.generalError(message: "Unexpected loading state")
+      }
     }
   }
 

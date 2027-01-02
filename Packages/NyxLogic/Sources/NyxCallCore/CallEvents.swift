@@ -58,6 +58,9 @@ public enum CallEvent: Sendable {
   /// The call ended without the person: the system, another call. A ring is then missed, and a
   /// call is hung up.
   case systemEnded
+  /// The system would not take the call this device started. Without its call there is no audio
+  /// session, so the call cannot start.
+  case systemRefused
   /// Ends the running call and answers the waiting call `callID`, no other.
   case endAndAnswerWaiting(callID: String)
   case declineWaiting

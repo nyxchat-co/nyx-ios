@@ -183,6 +183,12 @@ The mediator's own JSON fixtures of the invite-key directory (navia's `docs/prot
 copies of `navia-server/tests/fixtures/prekey/*.json` at navia-server commit `96c9916`. The Swift tests of
 `PrekeyExchange` read each frame as the mediator writes it; never edit one by hand.
 
+## `slot/`
+
+The mediator's own JSON fixtures of the one-time invite slots, byte-for-byte copies of
+`navia-server/tests/fixtures/slot/*.json`; `slot-put-open.json`, `slot-get.json` and `slot-get-reply.json` at
+navia-server commit `8d83bc7`. `SlotExchangeTests` builds and reads them; never edit one by hand.
+
 `account_close_fixture.json` and `account_close_last_fixture.json` are byte-for-byte copies of navia-server's `tests/fixtures/account/account-close.json` and `account-close-last.json` (origin/main), the frames of the `account-close` delete; `MediatorAccountCloseTests` builds them.
 
 `group-calls-vectors.json` is a byte-for-byte copy of nyx-android's `docs/protocols/group-calls-vectors.json` at `8bde7b2de` (fix/gcall-hardening-2): the call secret derivations, the group call key wire (`docs/protocols/group-calls.md`, "Key wire"): a fixed key and call id, the raw bytes the frame cryptor is given and the JSON of the `key` message, and under `data_channel` the `dc_key` of the vector secret with one 2048-byte packet of a fixed nonce, pids and body (`docs/protocols/group-calls.md`, "Data channel"). sha256 `b4db72338cc52fa29107183af2719b59126ecceafcd5a56cf2c02e276491222c`. `ratchet_salt_hex` is unused.

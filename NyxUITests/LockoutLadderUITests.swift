@@ -14,7 +14,8 @@ final class LockoutLadderUITests: XCTestCase {
   }
 
   /// The fourth wrong PIN warns of the last attempt and the fifth locks the app for a minute. The
-  /// lockout outlives a relaunch, and once it runs out the PIN pad is back and the PIN opens Home.
+  /// lockout outlives a relaunch, which shows its line and raises no modal again, and once it runs
+  /// out the PIN pad is back and the PIN opens Home.
   @MainActor
   func testFirstLockoutLastsAMinuteAndRunsOut() throws {
     let nyx = AppUnderTest(for: self)
@@ -33,8 +34,8 @@ final class LockoutLadderUITests: XCTestCase {
     XCTAssertTrue((45...59).contains(seconds), time)
 
     nyx.relaunch()
-    nyx.expect(text: UIText.accountLocked, timeout: 10)
-    nyx.expectGone(nyx.element(containing: UIText.accountLocked), timeout: 75)
+    nyx.expect(text: UIText.lockoutLine, timeout: 10)
+    nyx.expectGone(nyx.element(containing: UIText.lockoutLine), timeout: 75)
 
     nyx.logIn()
   }

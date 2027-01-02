@@ -120,6 +120,10 @@ extension WhistleRepositoryImpl {
           ourDid: pending.whistleDid, peerDid: threadDid, bundle: bundle)
         // A bundle the engine refuses is refused again on every redelivery: drop it once
         if case .error(.validationError) = started { return .bundleRefused }
+        // A busy or full database says nothing of the accept: it is thrown as itself
+        if case .error(let error) = started, let refusal = databaseRefusal(in: error) {
+          throw refusal
+        }
         guard case .success = started else { throw RatchetSessionNotStartedError() }
         switch conversation.status {
         case .closed: return .closedLocally
@@ -307,6 +311,9 @@ extension WhistleRepositoryImpl {
         try Task.checkCancellation()
         if superseded.withLock({ $0 }) { return dropRebind("unknown thread") }
         if case .error(.validationError) = moveResult { return dropRebind("bundle refused") }
+        if case .error(let error) = moveResult, let refusal = databaseRefusal(in: error) {
+          throw refusal
+        }
         throw RatchetSessionNotStartedError()
       }
 

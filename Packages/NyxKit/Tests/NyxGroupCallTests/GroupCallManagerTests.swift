@@ -27,6 +27,7 @@ struct GroupCallManagerTests {
   private let rows = Feed<[GroupCall]>()
   private static let now: Int64 = 1_800_000_000_000
   private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
+  private let started = OSAllocatedUnfairLock(initialState: [UUID]())
   private let flushRelease = AsyncStream.makeStream(of: Void.self)
   private let disconnectRelease = AsyncStream.makeStream(of: Void.self)
   private let joinHits = OSAllocatedUnfairLock(initialState: 0)
@@ -134,7 +135,8 @@ struct GroupCallManagerTests {
         return next
       },
       makeChannel: { [canSeal] _ in IdentityChannel(canSeal: canSeal) },
-      system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), seats: seats,
+      system: StubSystem(
+        log: log, started: started, ended: ended, isOnSystem: isOnSystem), seats: seats,
       isOnMailbox: { [isOnMailbox] _ in isOnMailbox.withLock { $0 } },
       firstWriteHeld: { [isHeld] _ in isHeld.withLock { $0 } },
       keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
@@ -1645,6 +1647,21 @@ struct GroupCallManagerTests {
     #expect(ended.withLock { $0 == [uuid] } == rang)
   }
 
+  @Test("a call the system will not start ends as unavailable")
+  func systemRefusesTheStart() async {
+    let (manager, _) = manager(blockConnect: false)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    #expect(await manager.isInCall)
+
+    await manager.systemRefused(UUID())
+    #expect(await manager.isInCall)
+    let uuid = started.withLock { $0[0] }
+    await manager.systemRefused(uuid)
+
+    #expect(await !manager.isInCall)
+    #expect(ended.withLock { $0 } == [uuid])
+  }
+
   @Test("a join from the chat takes over the system call that rings, with the camera of its tap")
   func joinFromTheChatWhileItRings() async {
     let uuid = UUID()
@@ -1984,10 +2001,12 @@ private struct StubOutbox: GroupCallOutbox {
 
 private struct StubSystem: GroupCallSystem {
   let log: OSAllocatedUnfairLock<[String]>
+  let started: OSAllocatedUnfairLock<[UUID]>
   let ended: OSAllocatedUnfairLock<[UUID]>
   let isOnSystem: OSAllocatedUnfairLock<Bool>
   func isOn(uuid: UUID) async -> Bool { isOnSystem.withLock { $0 } }
   func reportStarted(uuid: UUID, hasVideo: Bool) async {
+    started.withLock { $0.append(uuid) }
     log.withLock { $0.append("reportStarted") }
   }
   func reportConnected(uuid: UUID) async {}

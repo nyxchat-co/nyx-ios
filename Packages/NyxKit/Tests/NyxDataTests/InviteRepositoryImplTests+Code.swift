@@ -147,6 +147,32 @@ extension InviteRepositoryImplTests {
     #expect(first && again && !other)
   }
 
+  @Test("a code request the store cannot read or write is thrown, not refused")
+  func requestMeetsAStoreFault() async throws {
+    let repository = harness.repository()
+    let code = try #require(made(await repository.createInviteCode()))
+    func request() async throws -> Bool {
+      try await repository.recordCodeRequest(
+        nonce: code.nonce, senderDid: "did:peer:2.EzFirst", note: nil)
+    }
+
+    harness.store.failNextReadOf = code.nonce
+    await #expect(throws: AppError.self) { try await request() }
+    harness.navia.stub {
+      $0.updateSecureData = { _, _, _ in .error(.databaseError(message: "store busy")) }
+    }
+    await #expect(throws: AppError.self) { try await request() }
+    let store = harness.store
+    harness.navia.stub {
+      $0.updateSecureData = { _, key, value in
+        store[key] = value
+        return .success(())
+      }
+    }
+
+    #expect(try await request())
+  }
+
   @Test("an accept for a code another sender requested, or that was declined, is refused")
   func acceptChecksTheRequester() async throws {
     var record = JSONObject()

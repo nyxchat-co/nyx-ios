@@ -635,6 +635,13 @@ public actor GroupCallManager {
     await hangUp()
   }
 
+  /// The system would not take the call `uuid` this device started. With no audio session for it,
+  /// it ends as a call that cannot start.
+  public func systemRefused(_ uuid: UUID) async {
+    guard let current, uuid == current.uuid else { return }
+    await handle(.failed(.unavailable), of: current)
+  }
+
   public func systemMuted(_ uuid: UUID, _ muted: Bool) async {
     guard let current, uuid == current.uuid else {
       if muted { mutedEarly.insert(uuid) } else { mutedEarly.remove(uuid) }

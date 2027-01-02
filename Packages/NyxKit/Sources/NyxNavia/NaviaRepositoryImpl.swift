@@ -164,7 +164,7 @@ public final class NaviaRepositoryImpl: NaviaRepository {
       return .error(
         .generalError(
           message: "Failed to start a ratchet session: \(logName(of: error))",
-          cause: error is CancellationError ? error : nil))
+          cause: Self.ratchetCause(error)))
     }
   }
 
@@ -183,8 +183,14 @@ public final class NaviaRepositoryImpl: NaviaRepository {
       return .error(
         .generalError(
           message: "Failed to move a ratchet session: \(logName(of: error))",
-          cause: error is CancellationError ? error : nil))
+          cause: Self.ratchetCause(error)))
     }
+  }
+
+  /// What a failed ratchet step keeps of `error`: a cancellation, or the refusal of a busy or
+  /// full database, which is no fault of the frame. Nothing of Navia's text.
+  private static func ratchetCause(_ error: any Error) -> (any Error)? {
+    error is CancellationError ? error : databaseRefusal(in: error)
   }
 
   /// `error` as the domain sees it: a `DidCommError` through `mapNaviaError(_:)`, any other error
@@ -200,11 +206,15 @@ public final class NaviaRepositoryImpl: NaviaRepository {
 
   /// The domain error of each kind of Navia failure, with Android's texts, each ending in the
   /// case's name (`DatabaseError`) where Android's end in the exception's message. The message
-  /// is dropped, with no cause beside it: it can quote a DID, a key or a path.
+  /// is dropped, and the error itself is no cause of it: the message can quote a DID, a key or a
+  /// path. A failure of the store keeps SQLite's code alone (`NaviaStoreError`).
   static func mapNaviaError(_ error: DidCommError) -> AppError {
     let name = error.caseName
     return switch error {
-    case .DatabaseError: .databaseError(message: "Navia database error: \(name)")
+    case .DatabaseError:
+      .databaseError(
+        message: "Navia database error: \(name)",
+        cause: error.sqliteCode.map(NaviaStoreError.init(code:)))
     case .ParsingError: .validationError(message: "Invalid data format: \(name)")
     case .DidGenerationError: .cryptoError(message: "DID generation failed: \(name)")
     case .PackingError: .cryptoError(message: "Message encryption failed: \(name)")
